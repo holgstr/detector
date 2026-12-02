@@ -13,16 +13,19 @@ const defaultPositionLimit = 50
 
 // Position is one Data API /positions row (shares held of one outcome).
 type Position struct {
-	ProxyWallet string  `json:"proxyWallet"`
-	Asset       string  `json:"asset"`
-	ConditionID string  `json:"conditionId"`
-	Size        float64 `json:"size"`
-	AvgPrice    float64 `json:"avgPrice"`
-	CurPrice    float64 `json:"curPrice"`
-	Title       string  `json:"title"`
-	Slug        string  `json:"slug"`
-	EventSlug   string  `json:"eventSlug"`
-	Outcome     string  `json:"outcome"`
+	ProxyWallet   string  `json:"proxyWallet"`
+	Asset         string  `json:"asset"`
+	ConditionID   string  `json:"conditionId"`
+	Size          float64 `json:"size"`
+	AvgPrice      float64 `json:"avgPrice"`
+	CurPrice      float64 `json:"curPrice"`
+	Title         string  `json:"title"`
+	Slug          string  `json:"slug"`
+	EventSlug     string  `json:"eventSlug"`
+	Outcome       string  `json:"outcome"`
+	RealizedPnL   float64 `json:"realizedPnl"`
+	UnrealizedPnL float64 `json:"unrealizedPnl"`
+	TotalPnL      float64 `json:"totalPnl"`
 }
 
 // FetchPositionsOptions filters a wallet's open positions.
@@ -33,6 +36,7 @@ type FetchPositionsOptions struct {
 	Cursor        string // pagination.next_cursor from the previous page
 	SortBy        string // CURRENT (mapped to CURRENT_VALUE) or a v2 sort; empty = API default
 	SortDirection string // ASC or DESC
+	Status        string // OPEN (default), CLOSED, REDEEMABLE, ...
 	// NextCursor, when non-nil, receives the following page token (empty on the last page).
 	NextCursor *string
 }
@@ -68,6 +72,9 @@ func (c *Client) FetchPositions(ctx context.Context, opt FetchPositionsOptions) 
 	}
 	if s := strings.TrimSpace(opt.SortDirection); s != "" {
 		q.Set("sort_direction", s)
+	}
+	if s := strings.TrimSpace(opt.Status); s != "" {
+		q.Set("status", s)
 	}
 
 	var page struct {

@@ -21,6 +21,10 @@
 // /port [N] <trader> lists that wallet's open non-sports nets of $100+ (shares, acquisition and current price; any Polymarket name). N keeps the top N by market value.
 // /fullport [N] nets every tracked wallet into that same book (default top 20). (n) after the market name is how many wallets are net that side.
 // /cash <trader> shows the pUSD sitting on that Polymarket profile (any name or wallet).
+// /pnl <trader> <window> is that account's marked PnL (12h, 1d, 1w, all).
+// /pnl <trader> <market> is total profit on that market since the position opened.
+// A reply that names one market, or the previous market command, supplies the market.
+// A reply to a fill, /cash, /port, or a one-trader /net supplies the trader.
 // /lasttrades [trader] [market] [Nh] lists recent fills (default 24h; names need not be tracked; omit trader = all tracked).
 // /kelly <price> <fv> prints full, half, 1/3, and 1/4 Kelly % of bankroll.
 // /ob <market> prints the 4 closest Yes CLOB ticks on each side with size
@@ -355,6 +359,11 @@ func handleUpdate(ctx context.Context, tg *telegram.Client, api *polymarket.Clie
 	if u.Message.ReplyTo != nil {
 		replyText = u.Message.ReplyTo.Body()
 	}
+	if cmd.Cmd == alert.CmdPnL && strings.TrimSpace(cmd.Trader) == "" {
+		if name, ok := alert.TraderFromReply(replyText); ok {
+			cmd.Trader = name
+		}
+	}
 	cmd, replyNote := b.applyMarketStick(cmd, replyText)
 	min := b.state.EffectiveMinUSD(b.fallbackMin)
 	if cmd.Cmd == alert.CmdMinSizeSet {
@@ -412,6 +421,9 @@ func handleUpdate(ctx context.Context, tg *telegram.Client, api *polymarket.Clie
 	}
 	if cmd.Cmd == alert.CmdCash {
 		replyCash(ctx, tg, api, chatID, cmd)
+	}
+	if cmd.Cmd == alert.CmdPnL {
+		replyPnL(ctx, tg, api, b, chatID, cmd)
 	}
 	if cmd.Cmd == alert.CmdLastTrades {
 		replyLastTrades(ctx, tg, api, chatID, cmd)
@@ -477,6 +489,9 @@ type marketMemory struct {
 // The note is set when the reply names several markets and the command
 // cannot run without picking one.
 func (b *bot) applyMarketStick(cmd alert.ParsedCommand, replyText string) (alert.ParsedCommand, string) {
+	if pnlTimeMode(cmd) {
+		return cmd, ""
+	}
 	note := ""
 	if strings.TrimSpace(cmd.Market) == "" && commandNamesMarket(cmd.Cmd) {
 		query, n := alert.MarketFromReply(replyText)
@@ -554,7 +569,7 @@ func sameVenue(cmd alert.Command, lastCmd string) bool {
 
 func commandVenue(c alert.Command) string {
 	switch c {
-	case alert.CmdPos, alert.CmdHolders, alert.CmdOB, alert.CmdChart, alert.CmdAlert, alert.CmdUnalert, alert.CmdPriceWatch, alert.CmdUnpriceWatch:
+	case alert.CmdPos, alert.CmdHolders, alert.CmdOB, alert.CmdChart, alert.CmdPnL, alert.CmdAlert, alert.CmdUnalert, alert.CmdPriceWatch, alert.CmdUnpriceWatch:
 		return "poly"
 	case alert.CmdOBP:
 		return "pascal"
@@ -567,7 +582,7 @@ func commandVenue(c alert.Command) string {
 
 func commandNamesMarket(c alert.Command) bool {
 	switch c {
-	case alert.CmdPos, alert.CmdHolders, alert.CmdLastTrades, alert.CmdOB, alert.CmdOBP, alert.CmdOBK, alert.CmdChart,
+	case alert.CmdPos, alert.CmdHolders, alert.CmdLastTrades, alert.CmdOB, alert.CmdOBP, alert.CmdOBK, alert.CmdChart, alert.CmdPnL,
 		alert.CmdAlert, alert.CmdUnalert, alert.CmdPriceWatch, alert.CmdUnpriceWatch:
 		return true
 	default:
@@ -582,6 +597,8 @@ func commandDefaultsMarket(cmd alert.ParsedCommand) bool {
 	switch cmd.Cmd {
 	case alert.CmdPos, alert.CmdHolders, alert.CmdOB, alert.CmdOBP, alert.CmdOBK, alert.CmdChart:
 		return true
+	case alert.CmdPnL:
+		return cmd.Window == 0 && !cmd.Lifetime
 	case alert.CmdAlert:
 		return cmd.Price > 0 && cmd.MinSize > 0
 	case alert.CmdPriceWatch:
@@ -865,6 +882,68 @@ func replyFullPort(ctx context.Context, tg *telegram.Client, api *polymarket.Cli
 		}
 	}
 	log.Printf("fullport shown=%d limit=%d more=%v failed=%d", len(rep.Holdings), cmd.Limit, rep.More, rep.Failed)
+}
+
+func pnlTimeMode(cmd alert.ParsedCommand) bool {
+	return cmd.Cmd == alert.CmdPnL && (cmd.Window > 0 || cmd.Lifetime)
+}
+
+func replyPnL(ctx context.Context, tg *telegram.Client, api *polymarket.Client, b *bot, chatID int64, cmd alert.ParsedCommand) {
+	if strings.TrimSpace(cmd.Trader) == "" {
+		if err := tg.SendMessage(ctx, chatID, alert.PnLUsage); err != nil {
+			log.Printf("reply: %v", err)
+		}
+		return
+	}
+	w, errMsg := alert.ResolveAnyTrader(ctx, api, cmd.Trader)
+	if errMsg != "" {
+		if err := tg.SendMessage(ctx, chatID, errMsg); err != nil {
+			log.Printf("reply: %v", err)
+		}
+		return
+	}
+	if pnlTimeMode(cmd) {
+		rep, err := alert.FetchAccountPnL(ctx, api, w, cmd.Window, cmd.Lifetime)
+		if err != nil {
+			msg := fmt.Sprintf("Couldn't load PnL: %v", err)
+			if strings.Contains(err.Error(), "start at 1h") {
+				msg = "PnL windows start at 1h."
+			}
+			if sendErr := tg.SendMessage(ctx, chatID, msg); sendErr != nil {
+				log.Printf("reply: %v", sendErr)
+			}
+			return
+		}
+		if err := tg.SendMessage(ctx, chatID, alert.FormatAccountPnL(rep)); err != nil {
+			log.Printf("reply: %v", err)
+		}
+		log.Printf("pnl trader=%s window=%s lifetime=%v pnl=%.2f", w.Name, cmd.Window, cmd.Lifetime, rep.PnL)
+		return
+	}
+	query := strings.TrimSpace(cmd.Market)
+	if query == "" {
+		if err := tg.SendMessage(ctx, chatID, alert.PnLUsage); err != nil {
+			log.Printf("reply: %v", err)
+		}
+		return
+	}
+	rep, err := alert.FetchMarketPnL(ctx, api, w, query, sharps.List())
+	if err != nil {
+		msg := fmt.Sprintf("Couldn't load PnL: %v", err)
+		low := strings.ToLower(err.Error())
+		if strings.Contains(low, "resolved") {
+			msg = fmt.Sprintf("%q is resolved, not an active market.", query)
+		} else if strings.Contains(low, "no active") || strings.Contains(low, "active market") {
+			msg = fmt.Sprintf("No active market matching %q.", query)
+		}
+		if sendErr := tg.SendMessage(ctx, chatID, msg); sendErr != nil {
+			log.Printf("reply: %v", sendErr)
+		}
+		return
+	}
+	ref := trackRef(cmd, rep.URL, rep.Slug, rep.Title, query)
+	b.sendTracked(ctx, tg, chatID, alert.CmdPnL, ref, alert.FormatMarketPnL(rep))
+	log.Printf("pnl trader=%s market=%q pnl=%.2f has=%v", w.Name, rep.Title, rep.PnL, rep.HasPosition)
 }
 
 func replyCash(ctx context.Context, tg *telegram.Client, api *polymarket.Client, chatID int64, cmd alert.ParsedCommand) {
