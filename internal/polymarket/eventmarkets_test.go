@@ -69,4 +69,15 @@ func TestFetchEventMarketsYesPrice(t *testing.T) {
 	if got[1].YesPrice != 0.31 {
 		t.Fatalf("b price %v", got[1].YesPrice)
 	}
+
+	listing, err := c.FetchEventListing(context.Background(), "senate-race")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listing.Title != "Senate race" || len(listing.Markets) != 3 {
+		t.Fatalf("%+v", listing)
+	}
+	if listing.Markets[2].ConditionID != "0xclosed" {
+		t.Fatalf("closed option %+v", listing.Markets[2])
+	}
 }

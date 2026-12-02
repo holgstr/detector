@@ -122,18 +122,28 @@ func TestTraderFromReply(t *testing.T) {
 }
 
 type fakePnLAPI struct {
-	open   []polymarket.Position
-	closed []polymarket.Position
-	status []string
-	market polymarket.Market
+	open    []polymarket.Position
+	closed  []polymarket.Position
+	status  []string
+	markets []string
+	market  polymarket.Market
+	listing polymarket.EventListing
+	listErr error
+	listed  string
 }
 
 func (f *fakePnLAPI) FetchPositions(_ context.Context, opt polymarket.FetchPositionsOptions) ([]polymarket.Position, error) {
 	f.status = append(f.status, opt.Status)
+	f.markets = append(f.markets, opt.Market)
 	if opt.Status == "CLOSED" {
 		return f.closed, nil
 	}
 	return f.open, nil
+}
+
+func (f *fakePnLAPI) FetchEventListing(_ context.Context, eventSlug string) (polymarket.EventListing, error) {
+	f.listed = eventSlug
+	return f.listing, f.listErr
 }
 
 func (f *fakePnLAPI) ResolveMarket(context.Context, string) (polymarket.Market, error) {
@@ -168,6 +178,68 @@ func TestFetchMarketPnLSumsOpenAndClosed(t *testing.T) {
 	}
 	if strings.Join(api.status, ",") != "OPEN,CLOSED" {
 		t.Fatalf("status %v", api.status)
+	}
+}
+
+func TestFetchMarketPnLNetsEveryEventOption(t *testing.T) {
+	party := "0x" + strings.Repeat("aa", 32)
+	other := "0x" + strings.Repeat("bb", 32)
+	old := "0x" + strings.Repeat("cc", 32)
+	api := &fakePnLAPI{
+		market: polymarket.Market{
+			ConditionID: party, Question: "Will the Social Democrats win?",
+			Slug: "sd", EventSlug: "swedish-election",
+		},
+		listing: polymarket.EventListing{
+			Slug:  "swedish-election",
+			Title: "Swedish election winner",
+			Markets: []polymarket.Market{
+				{ConditionID: party},
+				{ConditionID: other},
+				{ConditionID: old},
+			},
+		},
+		open: []polymarket.Position{
+			{ConditionID: party, RealizedPnL: 5, UnrealizedPnL: -1},
+			{ConditionID: other, TotalPnL: 20},
+			{ConditionID: "0x" + strings.Repeat("dd", 32), TotalPnL: 100},
+		},
+		closed: []polymarket.Position{
+			{ConditionID: old, TotalPnL: -4},
+		},
+	}
+	rep, err := FetchMarketPnL(context.Background(), api, sharps.Wallet{Name: "Flip", Address: "0x1"}, party, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.HasPosition || rep.PnL != 20 || rep.Title != "Swedish election winner" {
+		t.Fatalf("%+v", rep)
+	}
+	if api.listed != "swedish-election" {
+		t.Fatalf("listed %q", api.listed)
+	}
+	want := party + "," + other + "," + old
+	if len(api.markets) != 2 || api.markets[0] != want || api.markets[1] != want {
+		t.Fatalf("markets %v", api.markets)
+	}
+}
+
+func TestFetchMarketPnLKeepsSingleMarketWhenListingFails(t *testing.T) {
+	cid := "0x" + strings.Repeat("ab", 32)
+	api := &fakePnLAPI{
+		market:  polymarket.Market{ConditionID: cid, Question: "Will it rain?", EventSlug: "weather"},
+		listErr: context.Canceled,
+		open:    []polymarket.Position{{ConditionID: cid, TotalPnL: 3}},
+	}
+	rep, err := FetchMarketPnL(context.Background(), api, sharps.Wallet{Name: "Flip", Address: "0x1"}, cid, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.HasPosition || rep.PnL != 3 || rep.Title != "Will it rain?" {
+		t.Fatalf("%+v", rep)
+	}
+	if len(api.markets) != 2 || api.markets[0] != cid {
+		t.Fatalf("markets %v", api.markets)
 	}
 }
 

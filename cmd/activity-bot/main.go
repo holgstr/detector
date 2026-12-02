@@ -22,7 +22,7 @@
 // /fullport [N] nets every tracked wallet into that same book (default top 20). (n) after the market name is how many wallets are net that side.
 // /cash <trader> shows the pUSD sitting on that Polymarket profile (any name or wallet).
 // /pnl <trader> <window> is that account's marked PnL (12h, 1d, 1w, all).
-// /pnl <trader> <market> is total profit on that market since the position opened.
+// /pnl <trader> <market> is total profit since the position opened, netted across every option on the event.
 // A reply that names one market, or the previous market command, supplies the market.
 // A reply to a fill, /cash, /port, or a one-trader /net supplies the trader.
 // /lasttrades [trader] [market] [Nh] lists recent fills (default 24h; names need not be tracked; omit trader = all tracked).

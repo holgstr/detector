@@ -39,47 +39,34 @@ type gammaEventMarket struct {
 	LastTradePrice *float64        `json:"lastTradePrice"`
 }
 
+// EventListing is every market on one Gamma event, including resolved ones.
+// Archived markets are left out.
+type EventListing struct {
+	Slug    string
+	Title   string
+	Markets []Market
+}
+
 // FetchEventMarkets loads the live markets on one event, each with a Yes price.
 func (c *Client) FetchEventMarkets(ctx context.Context, eventSlug string) ([]EventMarket, error) {
-	eventSlug = strings.TrimSpace(eventSlug)
-	if eventSlug == "" {
-		return nil, nil
-	}
-	u := c.gammaAPI() + "/events?slug=" + url.QueryEscape(eventSlug)
-	var events []gammaEventWithMarkets
-	if err := c.getJSON(ctx, u, &events); err != nil {
+	ev, err := c.fetchGammaEvent(ctx, eventSlug)
+	if err != nil {
 		return nil, err
 	}
-	if len(events) == 0 {
+	if ev.Slug == "" && len(ev.Markets) == 0 {
 		return nil, nil
 	}
-	ev := events[0]
 	out := make([]EventMarket, 0, len(ev.Markets))
 	for _, g := range ev.Markets {
 		if !marketIsLive(g.Active, g.Closed, g.Archived) {
 			continue
 		}
-		cid := strings.TrimSpace(g.ConditionID)
-		if cid == "" {
+		mar, ok := eventMarket(ev, g)
+		if !ok {
 			continue
 		}
-		outcomes := parseFlexStrings(g.Outcomes)
-		if len(outcomes) == 0 {
-			outcomes = []string{"Yes", "No"}
-		}
+		outcomes := mar.Outcomes
 		prices := parseFlexFloats(g.OutcomePrices)
-		mar := Market{
-			ConditionID: cid,
-			Slug:        g.Slug,
-			Question:    g.Question,
-			Outcomes:    outcomes,
-			EventSlug:   ev.Slug,
-		}
-		if ev.Slug != "" && g.Slug != "" {
-			mar.URL = "https://polymarket.com/event/" + ev.Slug + "/" + g.Slug
-		} else if g.Slug != "" {
-			mar.URL = "https://polymarket.com/market/" + g.Slug
-		}
 		out = append(out, EventMarket{
 			SearchMarket: SearchMarket{
 				Market:         mar,
@@ -95,6 +82,67 @@ func (c *Client) FetchEventMarkets(ctx context.Context, eventSlug string) ([]Eve
 		})
 	}
 	return out, nil
+}
+
+// FetchEventListing loads every non-archived market on an event, including
+// resolved options, so profit can be summed across an election's parties.
+func (c *Client) FetchEventListing(ctx context.Context, eventSlug string) (EventListing, error) {
+	ev, err := c.fetchGammaEvent(ctx, eventSlug)
+	if err != nil {
+		return EventListing{}, err
+	}
+	out := EventListing{Slug: ev.Slug, Title: strings.TrimSpace(ev.Title)}
+	for _, g := range ev.Markets {
+		if g.Archived {
+			continue
+		}
+		mar, ok := eventMarket(ev, g)
+		if !ok {
+			continue
+		}
+		out.Markets = append(out.Markets, mar)
+	}
+	return out, nil
+}
+
+func (c *Client) fetchGammaEvent(ctx context.Context, eventSlug string) (gammaEventWithMarkets, error) {
+	eventSlug = strings.TrimSpace(eventSlug)
+	if eventSlug == "" {
+		return gammaEventWithMarkets{}, nil
+	}
+	u := c.gammaAPI() + "/events?slug=" + url.QueryEscape(eventSlug)
+	var events []gammaEventWithMarkets
+	if err := c.getJSON(ctx, u, &events); err != nil {
+		return gammaEventWithMarkets{}, err
+	}
+	if len(events) == 0 {
+		return gammaEventWithMarkets{}, nil
+	}
+	return events[0], nil
+}
+
+func eventMarket(ev gammaEventWithMarkets, g gammaEventMarket) (Market, bool) {
+	cid := strings.TrimSpace(g.ConditionID)
+	if cid == "" {
+		return Market{}, false
+	}
+	outcomes := parseFlexStrings(g.Outcomes)
+	if len(outcomes) == 0 {
+		outcomes = []string{"Yes", "No"}
+	}
+	mar := Market{
+		ConditionID: cid,
+		Slug:        g.Slug,
+		Question:    g.Question,
+		Outcomes:    outcomes,
+		EventSlug:   ev.Slug,
+	}
+	if ev.Slug != "" && g.Slug != "" {
+		mar.URL = "https://polymarket.com/event/" + ev.Slug + "/" + g.Slug
+	} else if g.Slug != "" {
+		mar.URL = "https://polymarket.com/market/" + g.Slug
+	}
+	return mar, true
 }
 
 func yesPrice(outcomes []string, prices []float64, last, bid, ask *float64) float64 {
