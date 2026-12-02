@@ -16,7 +16,7 @@ const (
 )
 
 // PnLUsage is the reply when /pnl has neither a window nor a market.
-const PnLUsage = "Usage: /pnl <trader> <window> — marked PnL over that window (12h, 1d, 1w, all).\n/pnl <trader> <market> — total profit on that market since the position opened. A reply that names one market, or the last market, fills it in."
+const PnLUsage = "Usage: /pnl <trader> <window> — marked PnL over that window (12h, 1d, 1w, all).\n/pnl <trader> <market> — total profit on that market since the position opened, netted across every option on the event (each party in an election). A reply that names one market, or the last market, fills it in."
 
 // AccountPnL is one wallet's marked PnL over a window, or all-time when Lifetime is set.
 type AccountPnL struct {
@@ -30,7 +30,8 @@ type AccountPnL struct {
 	RealizedOnly bool
 }
 
-// MarketPnL is one wallet's cumulative profit on one market.
+// MarketPnL is one wallet's cumulative profit on one market, netted across
+// every option on that event.
 type MarketPnL struct {
 	Name        string
 	Title       string
@@ -49,6 +50,7 @@ type pnlMarketAPI interface {
 	posMarketAPI
 	positionLookup
 	ResolveMarket(ctx context.Context, input string) (polymarket.Market, error)
+	FetchEventListing(ctx context.Context, eventSlug string) (polymarket.EventListing, error)
 }
 
 // AccountPnLRequest picks the /v2/user-pnl interval and fidelity that cover window.
@@ -102,29 +104,49 @@ func FetchAccountPnL(ctx context.Context, api userPnLAPI, w sharps.Wallet, windo
 	return out, nil
 }
 
-// FetchMarketPnL sums open and closed total profit for one wallet on one market.
+// FetchMarketPnL sums open and closed total profit for one wallet across
+// every option on the market's event. A one-market event is that market alone.
 func FetchMarketPnL(ctx context.Context, api pnlMarketAPI, w sharps.Wallet, query string, wallets []sharps.Wallet) (MarketPnL, error) {
 	query = strings.TrimSpace(query)
 	out := MarketPnL{Name: w.Name, Query: query}
 	if query == "" {
 		return out, fmt.Errorf("market required")
 	}
-	title, slug, url, cid, err := resolvePnLMarket(ctx, api, query, wallets)
+	resolved, err := resolvePnLMarket(ctx, api, query, wallets)
 	if err != nil {
 		return out, err
 	}
-	out.Title = title
-	out.Slug = slug
-	out.URL = url
-	if cid == "" {
+	out.Title = resolved.title
+	out.Slug = resolved.slug
+	out.URL = resolved.url
+	if resolved.cid == "" {
 		return out, fmt.Errorf("market %q has no condition id", query)
 	}
-	rows, err := fetchConditionPnL(ctx, api, w.Address, cid)
+	cids := []string{resolved.cid}
+	if slug := strings.TrimSpace(resolved.eventSlug); slug != "" {
+		if listing, err := api.FetchEventListing(ctx, slug); err == nil {
+			if ids := eventConditionIDs(listing.Markets, resolved.cid); len(ids) > 0 {
+				cids = ids
+			}
+			if len(cids) > 1 {
+				if t := strings.TrimSpace(listing.Title); t != "" {
+					out.Title = t
+				}
+			}
+		}
+	}
+	rows, err := fetchConditionPnL(ctx, api, w.Address, cids)
 	if err != nil {
 		return out, err
 	}
+	want := conditionSet(cids)
 	for _, row := range rows {
-		if !strings.EqualFold(strings.TrimSpace(row.ConditionID), cid) && strings.TrimSpace(row.ConditionID) != "" {
+		id := strings.TrimSpace(row.ConditionID)
+		if id == "" {
+			if len(cids) != 1 {
+				continue
+			}
+		} else if _, ok := want[strings.ToLower(id)]; !ok {
 			continue
 		}
 		out.HasPosition = true
@@ -133,36 +155,81 @@ func FetchMarketPnL(ctx context.Context, api pnlMarketAPI, w sharps.Wallet, quer
 	return out, nil
 }
 
-func resolvePnLMarket(ctx context.Context, api pnlMarketAPI, query string, wallets []sharps.Wallet) (title, slug, url, cid string, err error) {
+type resolvedPnLMarket struct {
+	title, slug, url, cid, eventSlug string
+}
+
+func resolvePnLMarket(ctx context.Context, api pnlMarketAPI, query string, wallets []sharps.Wallet) (resolvedPnLMarket, error) {
 	if polymarket.IsExplicitMarketRef(query) {
 		m, err := api.ResolveMarket(ctx, query)
 		if err != nil {
-			return "", "", "", "", err
+			return resolvedPnLMarket{}, err
 		}
-		title = strings.TrimSpace(m.Question)
+		title := strings.TrimSpace(m.Question)
 		if title == "" {
 			title = strings.TrimSpace(m.Slug)
 		}
-		return title, m.Slug, m.URL, strings.TrimSpace(m.ConditionID), nil
+		return resolvedPnLMarket{
+			title: title, slug: m.Slug, url: m.URL,
+			cid: strings.TrimSpace(m.ConditionID), eventSlug: m.EventSlug,
+		}, nil
 	}
 	hit, err := resolvePosMarket(ctx, api, query, wallets)
 	if err != nil {
-		return "", "", "", "", err
+		return resolvedPnLMarket{}, err
 	}
-	title = strings.TrimSpace(hit.Market.Question)
+	title := strings.TrimSpace(hit.Market.Question)
 	if title == "" {
 		title = strings.TrimSpace(hit.GroupItemTitle)
 	}
 	if title == "" {
 		title = strings.TrimSpace(hit.Market.Slug)
 	}
-	return title, hit.Market.Slug, hit.Market.URL, strings.TrimSpace(hit.Market.ConditionID), nil
+	return resolvedPnLMarket{
+		title: title, slug: hit.Market.Slug, url: hit.Market.URL,
+		cid: strings.TrimSpace(hit.Market.ConditionID), eventSlug: hit.Market.EventSlug,
+	}, nil
 }
 
-func fetchConditionPnL(ctx context.Context, api positionLookup, user, cid string) ([]polymarket.Position, error) {
+func eventConditionIDs(markets []polymarket.Market, extra string) []string {
+	var out []string
+	seen := make(map[string]struct{}, len(markets)+1)
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		key := strings.ToLower(id)
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, id)
+	}
+	for _, m := range markets {
+		add(m.ConditionID)
+	}
+	add(extra)
+	return out
+}
+
+func conditionSet(ids []string) map[string]struct{} {
+	out := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		id = strings.ToLower(strings.TrimSpace(id))
+		if id == "" {
+			continue
+		}
+		out[id] = struct{}{}
+	}
+	return out
+}
+
+func fetchConditionPnL(ctx context.Context, api positionLookup, user string, cids []string) ([]polymarket.Position, error) {
+	market := strings.Join(cids, ",")
 	var all []polymarket.Position
 	for _, status := range []string{"OPEN", "CLOSED"} {
-		rows, err := fetchPositionStatus(ctx, api, user, cid, status)
+		rows, err := fetchPositionStatus(ctx, api, user, market, status)
 		if err != nil {
 			return all, err
 		}
