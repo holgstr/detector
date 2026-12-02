@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/holgstr/detector/internal/alert"
 )
@@ -23,7 +24,7 @@ func TestCommandRepliesFirstMessageIsWelcome(t *testing.T) {
 
 func TestCommandRepliesHelp(t *testing.T) {
 	got := commandReplies(false, alert.ParsedCommand{Cmd: alert.CmdHelp}, 50)
-	if len(got) != 1 || !strings.Contains(got[0], "/net") || !strings.Contains(got[0], "/pos") || !strings.Contains(got[0], "/holders") || !strings.Contains(got[0], "/port") || !strings.Contains(got[0], "/fullport") || !strings.Contains(got[0], "/cash") || !strings.Contains(got[0], "/lasttrades") || !strings.Contains(got[0], "/kelly") || !strings.Contains(got[0], "/ob") || !strings.Contains(got[0], "/obp") || !strings.Contains(got[0], "/obk") || !strings.Contains(got[0], "/chart") || !strings.Contains(got[0], "/other") || !strings.Contains(got[0], "/alert") || !strings.Contains(got[0], "/pricewatch") || !strings.Contains(got[0], "/tracked") || !strings.Contains(got[0], "/add") || !strings.Contains(got[0], "/unadd") || !strings.Contains(got[0], "/update") {
+	if len(got) != 1 || !strings.Contains(got[0], "/net") || !strings.Contains(got[0], "/pos") || !strings.Contains(got[0], "/holders") || !strings.Contains(got[0], "/port") || !strings.Contains(got[0], "/fullport") || !strings.Contains(got[0], "/cash") || !strings.Contains(got[0], "/pnl") || !strings.Contains(got[0], "/lasttrades") || !strings.Contains(got[0], "/kelly") || !strings.Contains(got[0], "/ob") || !strings.Contains(got[0], "/obp") || !strings.Contains(got[0], "/obk") || !strings.Contains(got[0], "/chart") || !strings.Contains(got[0], "/other") || !strings.Contains(got[0], "/alert") || !strings.Contains(got[0], "/pricewatch") || !strings.Contains(got[0], "/tracked") || !strings.Contains(got[0], "/add") || !strings.Contains(got[0], "/unadd") || !strings.Contains(got[0], "/update") {
 		t.Fatalf("%q", got)
 	}
 }
@@ -182,6 +183,31 @@ func TestApplyMarketStickUsesReply(t *testing.T) {
 	cmd, note = b.applyMarketStick(alert.ParsedCommand{Cmd: alert.CmdOB}, many)
 	if note == "" || cmd.Market != "" || b.state.LastMarketQuery != "Mars" {
 		t.Fatalf("ambiguous cmd %+v note %q state %+v", cmd, note, b.state)
+	}
+}
+
+func TestApplyMarketStickPnL(t *testing.T) {
+	fill := alert.Format(alert.Alert{
+		Name: "SnowLover7", Side: "BUY", Outcome: "No", Size: 32000, Price: 0.32,
+		Title: "Fed decision in September?",
+	})
+	b := &bot{state: &alert.State{LastMarketQuery: "Aliens", LastMarketCmd: "pos"}}
+	cmd, note := b.applyMarketStick(alert.ParsedCommand{Cmd: alert.CmdPnL, Trader: "SnowLover7", Window: 12 * time.Hour}, fill)
+	if note != "" || cmd.Market != "" || b.state.LastMarketQuery != "Aliens" {
+		t.Fatalf("window ignores reply %+v note %q state %+v", cmd, note, b.state)
+	}
+	cmd, note = b.applyMarketStick(alert.ParsedCommand{Cmd: alert.CmdPnL, Trader: "SnowLover7"}, fill)
+	if note != "" || cmd.Market != "Fed decision in September?" || b.state.LastMarketQuery != "Fed decision in September?" {
+		t.Fatalf("reply market %+v note %q state %+v", cmd, note, b.state)
+	}
+	cmd, note = b.applyMarketStick(alert.ParsedCommand{Cmd: alert.CmdPnL, Trader: "flip"}, "")
+	if note != "" || cmd.Market != "Fed decision in September?" {
+		t.Fatalf("sticky %+v note %q", cmd, note)
+	}
+	many := "Snow\n+10 YES  Fed decision?\n\nBob\n-5 NO  Other market"
+	cmd, note = b.applyMarketStick(alert.ParsedCommand{Cmd: alert.CmdPnL, Trader: "flip"}, many)
+	if note == "" {
+		t.Fatalf("ambiguous %+v note %q", cmd, note)
 	}
 }
 

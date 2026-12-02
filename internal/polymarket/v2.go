@@ -16,30 +16,36 @@ func (p pagination) next() string {
 }
 
 type positionWire struct {
-	ProxyWallet  string  `json:"proxy_wallet"`
-	TokenID      string  `json:"token_id"`
-	ConditionID  string  `json:"condition_id"`
-	CurrentSize  float64 `json:"current_size"`
-	AvgPrice     float64 `json:"avg_price"`
-	CurrentPrice float64 `json:"current_price"`
-	Title        string  `json:"title"`
-	Slug         string  `json:"slug"`
-	EventSlug    string  `json:"event_slug"`
-	Outcome      string  `json:"outcome"`
+	ProxyWallet   string  `json:"proxy_wallet"`
+	TokenID       string  `json:"token_id"`
+	ConditionID   string  `json:"condition_id"`
+	CurrentSize   float64 `json:"current_size"`
+	AvgPrice      float64 `json:"avg_price"`
+	CurrentPrice  float64 `json:"current_price"`
+	Title         string  `json:"title"`
+	Slug          string  `json:"slug"`
+	EventSlug     string  `json:"event_slug"`
+	Outcome       string  `json:"outcome"`
+	RealizedPnL   float64 `json:"realized_pnl"`
+	UnrealizedPnL float64 `json:"unrealized_pnl"`
+	TotalPnL      float64 `json:"total_pnl"`
 }
 
 func (w positionWire) position() Position {
 	return Position{
-		ProxyWallet: w.ProxyWallet,
-		Asset:       w.TokenID,
-		ConditionID: w.ConditionID,
-		Size:        w.CurrentSize,
-		AvgPrice:    w.AvgPrice,
-		CurPrice:    w.CurrentPrice,
-		Title:       w.Title,
-		Slug:        w.Slug,
-		EventSlug:   w.EventSlug,
-		Outcome:     w.Outcome,
+		ProxyWallet:   w.ProxyWallet,
+		Asset:         w.TokenID,
+		ConditionID:   w.ConditionID,
+		Size:          w.CurrentSize,
+		AvgPrice:      w.AvgPrice,
+		CurPrice:      w.CurrentPrice,
+		Title:         w.Title,
+		Slug:          w.Slug,
+		EventSlug:     w.EventSlug,
+		Outcome:       w.Outcome,
+		RealizedPnL:   w.RealizedPnL,
+		UnrealizedPnL: w.UnrealizedPnL,
+		TotalPnL:      w.TotalPnL,
 	}
 }
 

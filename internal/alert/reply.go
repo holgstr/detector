@@ -110,7 +110,7 @@ func headerMarket(text string) (string, bool) {
 	if title, ok := splitTrailingSide(head); ok && watchBody(body) {
 		return title, true
 	}
-	if bookOrPosBody(body) {
+	if bookOrPosBody(body) || pnlBody(body) {
 		return head, true
 	}
 	if allFills(body) {
@@ -163,6 +163,16 @@ func singleLineMarket(text string) (string, bool) {
 		return "", false
 	}
 	return line, true
+}
+
+func pnlBody(lines []string) bool {
+	for _, ln := range lines {
+		ln = strings.TrimSpace(ln)
+		if strings.HasPrefix(ln, "Total  ") || ln == "No position on that market." {
+			return true
+		}
+	}
+	return false
 }
 
 func bookOrPosBody(lines []string) bool {

@@ -182,6 +182,37 @@ func TestParseCommand(t *testing.T) {
 		t.Fatal("two windows → help")
 	}
 
+	got = ParseCommand("/pnl flip 12h")
+	if got.Cmd != CmdPnL || got.Window != 12*time.Hour || got.Trader != "flip" || got.Market != "" || got.Lifetime {
+		t.Fatalf("pnl window %+v", got)
+	}
+	got = ParseCommand("/pnl 1w Magdalena Andersson")
+	if got.Cmd != CmdPnL || got.Window != 7*24*time.Hour || got.Trader != "Magdalena Andersson" || got.Market != "" {
+		t.Fatalf("pnl week name %+v", got)
+	}
+	got = ParseCommand("/pnl flip all")
+	if got.Cmd != CmdPnL || !got.Lifetime || got.Window != 0 || got.Trader != "flip" || got.Market != "" {
+		t.Fatalf("pnl all %+v", got)
+	}
+	got = ParseCommand("/profit Flip Andersson")
+	if got.Cmd != CmdPnL || got.Window != 0 || got.Lifetime || got.Trader != "Flip" || got.Market != "Andersson" {
+		t.Fatalf("pnl market %+v", got)
+	}
+	got = ParseCommand("/pnl")
+	if got.Cmd != CmdPnL || got.Trader != "" || got.Market != "" || got.Window != 0 {
+		t.Fatalf("pnl empty %+v", got)
+	}
+	got = ParseCommand("/pnl flip 12h Andersson")
+	if got.Cmd != CmdPnL || got.Window != 12*time.Hour || got.Trader != "flip Andersson" || got.Market != "" {
+		t.Fatalf("pnl window keeps the name %+v", got)
+	}
+	if ParseCommand("/pnl flip all 12h").Cmd != CmdHelp || ParseCommand("/pnl 12h 1d").Cmd != CmdHelp {
+		t.Fatal("two pnl windows → help")
+	}
+	if !strings.Contains(HelpText(100), "/pnl <trader> <window>") || !strings.Contains(HelpText(100), "/pnl <trader> <market>") {
+		t.Fatal(HelpText(100))
+	}
+
 	if ParseCommand("/tracked").Cmd != CmdTracked {
 		t.Fatal("tracked")
 	}
