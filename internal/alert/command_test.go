@@ -366,6 +366,17 @@ func TestParseCommand(t *testing.T) {
 	if got.Cmd != CmdUnpriceWatch || got.Market != "Merz December NO" {
 		t.Fatalf("unpricewatch %+v", got)
 	}
+	got = ParseCommand("/untrack@detectx_bot Next Chancellor")
+	if got.Cmd != CmdUntrack || got.Market != "Next Chancellor" {
+		t.Fatalf("untrack %+v", got)
+	}
+	got = ParseCommand("/untrack")
+	if got.Cmd != CmdUntrack || got.Market != "" {
+		t.Fatalf("bare untrack %+v", got)
+	}
+	if !strings.Contains(HelpText(100), "/untrack <market>") {
+		t.Fatal(HelpText(100))
+	}
 }
 
 func TestEffectiveMinUSD(t *testing.T) {

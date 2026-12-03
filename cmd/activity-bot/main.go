@@ -42,6 +42,8 @@
 // then re-anchors there. A one-sided book uses that quote. Fills and spread wiggles
 // that leave the midpoint inside the band stay quiet.
 // /unpricewatch <market> stops one.
+// /untrack <market> stops every price watch and price alert on that event
+// (every option; one option's name, slug, or URL is enough).
 // /tracked lists watched names; /add and /unadd take a wallet id or name (name → current id).
 // /update pulls origin/main, rebuilds, and restarts (bound chat only).
 package main
@@ -455,6 +457,9 @@ func handleUpdate(ctx context.Context, tg *telegram.Client, api *polymarket.Clie
 	if cmd.Cmd == alert.CmdUnpriceWatch {
 		replyUnpriceWatch(ctx, tg, b, chatID, cmd)
 	}
+	if cmd.Cmd == alert.CmdUntrack {
+		replyUntrack(ctx, tg, api, b, chatID, cmd)
+	}
 	if cmd.Cmd == alert.CmdCancel {
 		replyCancel(ctx, tg, b, chatID)
 	}
@@ -522,7 +527,7 @@ func (b *bot) applyMarketStick(cmd alert.ParsedCommand, replyText string) (alert
 
 // stickMarket fills a missing market on commands that require one, from the
 // last command that named a market. A command that names a market replaces
-// that memory. Bare /alert, /pricewatch, /unalert, /unpricewatch, and
+// that memory. Bare /alert, /pricewatch, /unalert, /unpricewatch, /untrack, and
 // /lasttrades keep their own meaning when the market is left off.
 // Same-venue follow-ups reuse the precise ref. A different venue reuses the
 // words the user typed, so /ob "South Carolina Senate" then /obp still
@@ -569,7 +574,7 @@ func sameVenue(cmd alert.Command, lastCmd string) bool {
 
 func commandVenue(c alert.Command) string {
 	switch c {
-	case alert.CmdPos, alert.CmdHolders, alert.CmdOB, alert.CmdChart, alert.CmdPnL, alert.CmdAlert, alert.CmdUnalert, alert.CmdPriceWatch, alert.CmdUnpriceWatch:
+	case alert.CmdPos, alert.CmdHolders, alert.CmdOB, alert.CmdChart, alert.CmdPnL, alert.CmdAlert, alert.CmdUnalert, alert.CmdPriceWatch, alert.CmdUnpriceWatch, alert.CmdUntrack:
 		return "poly"
 	case alert.CmdOBP:
 		return "pascal"
@@ -583,7 +588,7 @@ func commandVenue(c alert.Command) string {
 func commandNamesMarket(c alert.Command) bool {
 	switch c {
 	case alert.CmdPos, alert.CmdHolders, alert.CmdLastTrades, alert.CmdOB, alert.CmdOBP, alert.CmdOBK, alert.CmdChart, alert.CmdPnL,
-		alert.CmdAlert, alert.CmdUnalert, alert.CmdPriceWatch, alert.CmdUnpriceWatch:
+		alert.CmdAlert, alert.CmdUnalert, alert.CmdPriceWatch, alert.CmdUnpriceWatch, alert.CmdUntrack:
 		return true
 	default:
 		return false
@@ -1336,6 +1341,30 @@ func replyPriceWatch(ctx context.Context, tg *telegram.Client, api *polymarket.C
 		log.Printf("reply: %v", err)
 	}
 	log.Printf("price watch set market=%q outcome=%s anchor=%.4f delta=%.4f", row.Title, row.Outcome, row.Anchor, row.Delta)
+}
+
+func replyUntrack(ctx context.Context, tg *telegram.Client, api *polymarket.Client, b *bot, chatID int64, cmd alert.ParsedCommand) {
+	target, errMsg := alert.ResolveUntrack(ctx, api, cmd.Market, sharps.List())
+	if errMsg != "" {
+		if err := tg.SendMessage(ctx, chatID, errMsg); err != nil {
+			log.Printf("reply: %v", err)
+		}
+		return
+	}
+	b.mu.Lock()
+	removed := b.state.RemoveEventTracking(target)
+	alertsLeft := len(b.state.PriceAlerts)
+	watchesLeft := len(b.state.PriceWatches)
+	if removed.Alerts > 0 || removed.Watches > 0 {
+		if err := alert.SaveState(b.path, b.state); err != nil {
+			log.Printf("save state: %v", err)
+		}
+	}
+	b.mu.Unlock()
+	if err := tg.SendMessage(ctx, chatID, alert.FormatUntrack(target.Title, removed, alertsLeft, watchesLeft)); err != nil {
+		log.Printf("reply: %v", err)
+	}
+	log.Printf("untrack %q watches=%d alerts=%d", target.Title, removed.Watches, removed.Alerts)
 }
 
 func replyUnpriceWatch(ctx context.Context, tg *telegram.Client, b *bot, chatID int64, cmd alert.ParsedCommand) {

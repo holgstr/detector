@@ -24,7 +24,7 @@ func TestCommandRepliesFirstMessageIsWelcome(t *testing.T) {
 
 func TestCommandRepliesHelp(t *testing.T) {
 	got := commandReplies(false, alert.ParsedCommand{Cmd: alert.CmdHelp}, 50)
-	if len(got) != 1 || !strings.Contains(got[0], "/net") || !strings.Contains(got[0], "/pos") || !strings.Contains(got[0], "/holders") || !strings.Contains(got[0], "/port") || !strings.Contains(got[0], "/fullport") || !strings.Contains(got[0], "/cash") || !strings.Contains(got[0], "/pnl") || !strings.Contains(got[0], "/lasttrades") || !strings.Contains(got[0], "/kelly") || !strings.Contains(got[0], "/ob") || !strings.Contains(got[0], "/obp") || !strings.Contains(got[0], "/obk") || !strings.Contains(got[0], "/chart") || !strings.Contains(got[0], "/other") || !strings.Contains(got[0], "/alert") || !strings.Contains(got[0], "/pricewatch") || !strings.Contains(got[0], "/tracked") || !strings.Contains(got[0], "/add") || !strings.Contains(got[0], "/unadd") || !strings.Contains(got[0], "/update") {
+	if len(got) != 1 || !strings.Contains(got[0], "/net") || !strings.Contains(got[0], "/pos") || !strings.Contains(got[0], "/holders") || !strings.Contains(got[0], "/port") || !strings.Contains(got[0], "/fullport") || !strings.Contains(got[0], "/cash") || !strings.Contains(got[0], "/pnl") || !strings.Contains(got[0], "/lasttrades") || !strings.Contains(got[0], "/kelly") || !strings.Contains(got[0], "/ob") || !strings.Contains(got[0], "/obp") || !strings.Contains(got[0], "/obk") || !strings.Contains(got[0], "/chart") || !strings.Contains(got[0], "/other") || !strings.Contains(got[0], "/alert") || !strings.Contains(got[0], "/pricewatch") || !strings.Contains(got[0], "/tracked") || !strings.Contains(got[0], "/add") || !strings.Contains(got[0], "/unadd") || !strings.Contains(got[0], "/untrack") || !strings.Contains(got[0], "/update") {
 		t.Fatalf("%q", got)
 	}
 }
@@ -74,6 +74,15 @@ func TestStickMarketReusesLastNamed(t *testing.T) {
 	if cmd.Market != "" || mem.Precise != "Mars" {
 		t.Fatalf("bare /unalert: cmd=%q mem=%+v", cmd.Market, mem)
 	}
+	cmd, mem = stickMarket(alert.ParsedCommand{Cmd: alert.CmdUntrack}, mem)
+	if cmd.Market != "" || mem.Precise != "Mars" {
+		t.Fatalf("bare /untrack: cmd=%q mem=%+v", cmd.Market, mem)
+	}
+	cmd, mem = stickMarket(alert.ParsedCommand{Cmd: alert.CmdUntrack, Market: "Chancellor"}, mem)
+	if cmd.Market != "Chancellor" || mem.Precise != "Chancellor" || mem.Search != "Chancellor" {
+		t.Fatalf("named /untrack: cmd=%q mem=%+v", cmd.Market, mem)
+	}
+	mem = marketMemory{Precise: "Mars", Search: "Mars"}
 	cmd, mem = stickMarket(alert.ParsedCommand{Cmd: alert.CmdLastTrades}, mem)
 	if cmd.Market != "" || mem.Precise != "Mars" {
 		t.Fatalf("bare /lasttrades: cmd=%q mem=%+v", cmd.Market, mem)
