@@ -43,6 +43,9 @@ type State struct {
 	PriceAlerts []PriceAlert `json:"price_alerts,omitempty"`
 	// PriceWatches ping when a Yes or No price moves by a set number of cents.
 	PriceWatches []PriceWatch `json:"price_watches,omitempty"`
+	// Muted events are left out of buy and sell alerts. Every option on the
+	// event is included.
+	Muted []MutedEvent `json:"muted,omitempty"`
 	// LastOBQuery is the older order-book memory. New runs copy the last market
 	// here too; it is only read when LastMarketQuery is still empty.
 	LastOBQuery string `json:"last_ob_query,omitempty"`
@@ -258,8 +261,8 @@ type Plan struct {
 	Stale    int
 }
 
-// BuildPlan classifies unseen fills. Sports and fills older than
-// MaxAlertAge are dropped; lookup failures are skipped so the next poll
+// BuildPlan classifies unseen fills. Sports, muted events, and fills older
+// than MaxAlertAge are dropped; lookup failures are skipped so the next poll
 // can retry. minUSD is applied after aggregating same-wallet/market/
 // side/outcome fills, so two $40+$70 BUYs become one $110 alert and pass
 // a $100 floor. Sub-floor aggregates stay unseen until later fills push
@@ -311,6 +314,10 @@ func BuildPlanAt(ctx context.Context, api sportsLookup, s *State, acts []polymar
 		if activityUnix(a.Timestamp) < cutoff {
 			drop = append(drop, key)
 			stale++
+			continue
+		}
+		if s.MutedActivity(a.EventSlug, a.ConditionID, a.Slug) {
+			drop = append(drop, key)
 			continue
 		}
 		if polymarket.LooksLikeSportsSlug(a.EventSlug, a.Slug) {

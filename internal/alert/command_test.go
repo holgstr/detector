@@ -366,15 +366,23 @@ func TestParseCommand(t *testing.T) {
 	if got.Cmd != CmdUnpriceWatch || got.Market != "Merz December NO" {
 		t.Fatalf("unpricewatch %+v", got)
 	}
-	got = ParseCommand("/untrack@detectx_bot Next Chancellor")
-	if got.Cmd != CmdUntrack || got.Market != "Next Chancellor" {
-		t.Fatalf("untrack %+v", got)
+	got = ParseCommand("/mute@detectx_bot Next Chancellor")
+	if got.Cmd != CmdMute || got.Market != "Next Chancellor" {
+		t.Fatalf("mute %+v", got)
 	}
-	got = ParseCommand("/untrack")
-	if got.Cmd != CmdUntrack || got.Market != "" {
-		t.Fatalf("bare untrack %+v", got)
+	got = ParseCommand("/untrack Merz")
+	if got.Cmd != CmdMute || got.Market != "Merz" {
+		t.Fatalf("untrack alias %+v", got)
 	}
-	if !strings.Contains(HelpText(100), "/untrack <market>") {
+	got = ParseCommand("/muted")
+	if got.Cmd != CmdMute || got.Market != "" {
+		t.Fatalf("muted list %+v", got)
+	}
+	got = ParseCommand("/unmute Next Chancellor")
+	if got.Cmd != CmdUnmute || got.Market != "Next Chancellor" {
+		t.Fatalf("unmute %+v", got)
+	}
+	if !strings.Contains(HelpText(100), "/mute <market>") || !strings.Contains(HelpText(100), "/unmute <market>") {
 		t.Fatal(HelpText(100))
 	}
 }
