@@ -182,6 +182,33 @@ func TestParseCommand(t *testing.T) {
 		t.Fatal("two windows → help")
 	}
 
+	got = ParseCommand("/activity")
+	if got.Cmd != CmdActivity || got.Window != 0 || got.Trader != "" || got.Market != "" {
+		t.Fatalf("activity live %+v", got)
+	}
+	got = ParseCommand("/activity 6h")
+	if got.Cmd != CmdActivity || got.Window != 6*time.Hour {
+		t.Fatalf("activity window %+v", got)
+	}
+	got = ParseCommand("/act 1")
+	if got.Cmd != CmdActivity || got.Window != time.Hour {
+		t.Fatalf("activity bare hours %+v", got)
+	}
+	got = ParseCommand("/activity 15m")
+	if got.Cmd != CmdActivity || got.Window != 15*time.Minute {
+		t.Fatalf("activity minutes %+v", got)
+	}
+	got = ParseCommand("/activity 8d")
+	if got.Cmd != CmdActivity || got.Window != 7*24*time.Hour {
+		t.Fatalf("activity clamp %+v", got)
+	}
+	if ParseCommand("/activity 6h Flip").Cmd != CmdHelp {
+		t.Fatal("activity extra → help")
+	}
+	if !strings.Contains(HelpText(100), "/activity 1h") {
+		t.Fatal(HelpText(100))
+	}
+
 	got = ParseCommand("/pnl flip 12h")
 	if got.Cmd != CmdPnL || got.Window != 12*time.Hour || got.Trader != "flip" || got.Market != "" || got.Lifetime {
 		t.Fatalf("pnl window %+v", got)

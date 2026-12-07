@@ -24,6 +24,7 @@ const (
 	CmdFullPort
 	CmdCash
 	CmdLastTrades
+	CmdActivity
 	CmdUpdate
 	CmdTracked
 	CmdAdd
@@ -65,7 +66,7 @@ type ParsedCommand struct {
 	TrackMarket string
 }
 
-// ParseCommand understands /start, /help, /minsize [amount], /net [Nh|trader], /pos [market], /holders [market], /port [N] [trader], /fullport [N], /cash [trader], /pnl [trader] [window|market], /lasttrades [trader] [market] [Nh], /tracked, /add, /unadd, /kelly, /ob, /obp, /obk, /chart [market] [window], /volume [market] [window], /other, /alert, /unalert, /pricewatch, /unpricewatch, /mute, /unmute, /cancel, and /update.
+// ParseCommand understands /start, /help, /minsize [amount], /net [Nh|trader], /pos [market], /holders [market], /port [N] [trader], /fullport [N], /cash [trader], /pnl [trader] [window|market], /lasttrades [trader] [market] [Nh], /activity [window], /tracked, /add, /unadd, /kelly, /ob, /obp, /obk, /chart [market] [window], /volume [market] [window], /other, /alert, /unalert, /pricewatch, /unpricewatch, /mute, /unmute, /cancel, and /update.
 func ParseCommand(text string) ParsedCommand {
 	line := strings.TrimSpace(text)
 	if line == "" {
@@ -132,6 +133,12 @@ func ParseCommand(text string) ParsedCommand {
 			return ParsedCommand{Cmd: CmdHelp}
 		}
 		return ParsedCommand{Cmd: CmdLastTrades, Window: w, Trader: trader, Market: market}
+	case "activity", "act":
+		w, ok := parseActivityArgs(rest)
+		if !ok {
+			return ParsedCommand{Cmd: CmdHelp}
+		}
+		return ParsedCommand{Cmd: CmdActivity, Window: w}
 	case "update", "upgrade", "pull", "deploy":
 		return ParsedCommand{Cmd: CmdUpdate}
 	case "tracked", "tracking", "wallets":
@@ -509,6 +516,23 @@ func parsePnLWindow(tok string) (time.Duration, bool) {
 	return parseWindowToken(tok)
 }
 
+// parseActivityArgs reads /activity or /activity <window>. A bare number is hours.
+// Empty is the live tape (window 0). Anything that is not one window is rejected.
+func parseActivityArgs(rest string) (time.Duration, bool) {
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return 0, true
+	}
+	if len(fields) != 1 {
+		return 0, false
+	}
+	d, ok := parseWindowToken(fields[0])
+	if !ok {
+		return 0, false
+	}
+	return clampActivityWindow(d), true
+}
+
 func parseLastTradesArgs(rest string) (time.Duration, string, string, bool) {
 	window := defaultNetWindow
 	var parts []string
@@ -705,7 +729,7 @@ func parseUSDAmount(s string) (float64, bool) {
 
 // HelpText lists chat commands.
 func HelpText(minUSD float64) string {
-	return fmt.Sprintf("Commands:\n/minsize — show min size (now %s)\n/minsize 100 — hide fills under $100 after aggregating same-market same-direction trades\n/net — net share changes in the last 24h with effective avg price (flat markets omitted)\n/net 6h Flip — same as /net Flip 6h (short names match tracked wallets; an exact name or wallet works even if untracked)\n/pos <market> — tracked holdings (words, slug, or URL; ambiguous names prefer large tracked nets)\n/holders <market> — top 10 holders on each side, netted when a wallet holds both (words, slug, or URL)\n/port <trader> — that trader's open non-sports nets of $100+, shares sorted by market value (any Polymarket name)\n/port 5 <trader> — same list, only the top 5 by market value\n/fullport — top 20 of the net non-sports book across tracked wallets ($100+, by market value); (n) is how many wallets are net that side\n/fullport 5 — same list, only the top 5\n/cash <trader> — pUSD cash on that Polymarket profile (name or wallet)\n/pnl <trader> <window> — that account's marked PnL over the window (12h, 1d, 1w, or all)\n/pnl <trader> <market> — total profit since the position opened, netted across every option on the event (words, slug, or URL). Replying to one market, or omitting it after a market command, fills the market in. Replying to a fill, /cash, /port, or a one-trader /net fills the trader in\n/lasttrades — fills in the last 24h (sports excluded; trader, market, and window are optional)\n/lasttrades Flip Andersson 6h — one trader in one market; names resolve even if untracked; omit the trader to use all tracked wallets\n/kelly <price> <fv> — full / half / 1/3 / 1/4 Kelly %% of bankroll (cents or 0–1)\n/ob <market> — Yes CLOB ticks (4 each side) with size (words pick tracked-heavy or high-volume markets)\n/obp <market> — Pascal book (4 closest ticks each side; an event name shows every outcome)\n/obk <market> — Kalshi book (4 closest Yes ticks each side; an event name shows every outcome)\n/chart <market> [24h] — Yes candle chart (15m–90d; 6h, 7d, 1w; default 24h; words, slug, or URL). The message is the market name; the image includes the inside book\n/volume <market> [24h] — traded volume (6h, 7d, 1w, 30d, 1y, or all; default 24h; 12.4k / 3.4m). 24h, 7d, 30d, and 1y are Polymarket's totals; other windows sum fills (1m–90d). Words, slug, or URL\n/pos, /holders, /ob, /obp, /obk, /chart, and /volume with no market reuse the last one (so /ob Aliens then /holders, /pos, /chart, /volume, or /ob again). Replying to a message that names one market does the same. /other repeats that command for the other main outcome (highest Yes price in the event); reply to the message or send /other next. /alert 32 1000 and /pricewatch NO 3 do the same\n/alert <market> — watch Yes asks to take; then reply with price and min size (or /alert <market> 32 1000). /alert alone lists watches\n/unalert <market> — stop a price alert\n/pricewatch <market> <YES|NO> <cents> — ping when that side's midpoint moves by N cents, then re-anchor\n/unpricewatch <market> — stop a price watch\n/mute <market> — hide buy and sell alerts for every option on that event (a name, slug, or URL of one option is enough; /untrack is the same). /mute lists them. /unmute <market> shows that event again\n/tracked — names of wallets being watched\n/add <wallet or name> — start watching (name looks up the current wallet id)\n/unadd <wallet or name> — stop watching that wallet id\n/update — pull origin/main from GitHub, rebuild, and restart\n/help", formatUSD(minUSD))
+	return fmt.Sprintf("Commands:\n/minsize — show min size (now %s)\n/minsize 100 — hide fills under $100 after aggregating same-market same-direction trades\n/net — net share changes in the last 24h with effective avg price (flat markets omitted)\n/net 6h Flip — same as /net Flip 6h (short names match tracked wallets; an exact name or wallet works even if untracked)\n/pos <market> — tracked holdings (words, slug, or URL; ambiguous names prefer large tracked nets)\n/holders <market> — top 10 holders on each side, netted when a wallet holds both (words, slug, or URL)\n/port <trader> — that trader's open non-sports nets of $100+, shares sorted by market value (any Polymarket name)\n/port 5 <trader> — same list, only the top 5 by market value\n/fullport — top 20 of the net non-sports book across tracked wallets ($100+, by market value); (n) is how many wallets are net that side\n/fullport 5 — same list, only the top 5\n/cash <trader> — pUSD cash on that Polymarket profile (name or wallet)\n/pnl <trader> <window> — that account's marked PnL over the window (12h, 1d, 1w, or all)\n/pnl <trader> <market> — total profit since the position opened, netted across every option on the event (words, slug, or URL). Replying to one market, or omitting it after a market command, fills the market in. Replying to a fill, /cash, /port, or a one-trader /net fills the trader in\n/lasttrades — fills in the last 24h (sports excluded; trader, market, and window are optional)\n/lasttrades Flip Andersson 6h — one trader in one market; names resolve even if untracked; omit the trader to use all tracked wallets\n/activity — latest public fills at or above min size (the polymarket.com/activity tape: who bought or sold, the price, and the dollars; sports included)\n/activity 1h — that tape for the window (1m–7d; 15m, 6h, 1d). A long window shows the largest fills\n/kelly <price> <fv> — full / half / 1/3 / 1/4 Kelly %% of bankroll (cents or 0–1)\n/ob <market> — Yes CLOB ticks (4 each side) with size (words pick tracked-heavy or high-volume markets)\n/obp <market> — Pascal book (4 closest ticks each side; an event name shows every outcome)\n/obk <market> — Kalshi book (4 closest Yes ticks each side; an event name shows every outcome)\n/chart <market> [24h] — Yes candle chart (15m–90d; 6h, 7d, 1w; default 24h; words, slug, or URL). The message is the market name; the image includes the inside book\n/volume <market> [24h] — traded volume (6h, 7d, 1w, 30d, 1y, or all; default 24h; 12.4k / 3.4m). 24h, 7d, 30d, and 1y are Polymarket's totals; other windows sum fills (1m–90d). Words, slug, or URL\n/pos, /holders, /ob, /obp, /obk, /chart, and /volume with no market reuse the last one (so /ob Aliens then /holders, /pos, /chart, /volume, or /ob again). Replying to a message that names one market does the same. /other repeats that command for the other main outcome (highest Yes price in the event); reply to the message or send /other next. /alert 32 1000 and /pricewatch NO 3 do the same\n/alert <market> — watch Yes asks to take; then reply with price and min size (or /alert <market> 32 1000). /alert alone lists watches\n/unalert <market> — stop a price alert\n/pricewatch <market> <YES|NO> <cents> — ping when that side's midpoint moves by N cents, then re-anchor\n/unpricewatch <market> — stop a price watch\n/mute <market> — hide buy and sell alerts for every option on that event (a name, slug, or URL of one option is enough; /untrack is the same). /mute lists them. /unmute <market> shows that event again\n/tracked — names of wallets being watched\n/add <wallet or name> — start watching (name looks up the current wallet id)\n/unadd <wallet or name> — stop watching that wallet id\n/update — pull origin/main from GitHub, rebuild, and restart\n/help", formatUSD(minUSD))
 }
 
 // MinSizeStatus is the reply after /minsize or a change.

@@ -125,6 +125,101 @@ func (c *Client) FetchTrades(ctx context.Context, opt FetchTradesOptions) ([]Tra
 	return out, true, nil
 }
 
+const (
+	tradeFeedLivePages   = 1
+	tradeFeedLiveLimit   = 100
+	tradeFeedWindowPages = 10
+	tradeFeedWindowLimit = 500
+)
+
+// FetchTradeFeedOptions pages the public /v2/trades tape (no user, no market).
+// That is the polymarket.com/activity feed: each fill once, on the taker side.
+// Since stops the walk once a page is older than that epoch second (0 = first page only).
+// MinCash sets filter_type=CASH and filter_amount; 0 leaves the API default.
+type FetchTradeFeedOptions struct {
+	MinCash  float64
+	Since    int64
+	PageSize int
+	MaxPages int
+}
+
+// FetchTradeFeed returns the global taker tape, newest first.
+// truncated is true when the page budget ran out before Since.
+func (c *Client) FetchTradeFeed(ctx context.Context, opt FetchTradeFeedOptions) ([]Trade, bool, error) {
+	pageSize := opt.PageSize
+	maxPages := opt.MaxPages
+	if opt.Since > 0 {
+		if pageSize <= 0 {
+			pageSize = tradeFeedWindowLimit
+		}
+		if maxPages <= 0 {
+			maxPages = tradeFeedWindowPages
+		}
+	} else {
+		if pageSize <= 0 {
+			pageSize = tradeFeedLiveLimit
+		}
+		if maxPages <= 0 {
+			maxPages = tradeFeedLivePages
+		}
+	}
+	if pageSize > 1000 {
+		pageSize = 1000
+	}
+
+	out := make([]Trade, 0, pageSize)
+	seen := make(map[string]struct{}, pageSize)
+	cursor := ""
+
+	for page := 0; page < maxPages; page++ {
+		q := url.Values{}
+		q.Set("taker_only", "true")
+		q.Set("limit", strconv.Itoa(pageSize))
+		if opt.MinCash > 0 {
+			q.Set("filter_type", "CASH")
+			q.Set("filter_amount", strconv.FormatFloat(opt.MinCash, 'f', -1, 64))
+		}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+
+		var body struct {
+			Data       []tradeWire `json:"data"`
+			Pagination pagination  `json:"pagination"`
+		}
+		if err := c.getJSON(ctx, c.dataAPI()+"/v2/trades?"+q.Encode(), &body); err != nil {
+			return out, false, err
+		}
+		if len(body.Data) == 0 {
+			return out, false, nil
+		}
+
+		passedStart := false
+		for _, row := range body.Data {
+			t := row.trade()
+			if opt.Since > 0 && t.Timestamp < opt.Since {
+				passedStart = true
+				continue
+			}
+			id := tradeKey(t)
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			out = append(out, t)
+		}
+
+		next := body.Pagination.next()
+		last := body.Data[len(body.Data)-1].Timestamp
+		// The live tab is the first page. A window walk stops at the first older row.
+		if opt.Since <= 0 || next == "" || passedStart || last < opt.Since {
+			return out, false, nil
+		}
+		cursor = next
+	}
+	return out, opt.Since > 0, nil
+}
+
 func tradeKey(t Trade) string {
 	return t.TransactionHash + "|" + strings.ToLower(t.ProxyWallet) + "|" + t.Asset + "|" +
 		strconv.FormatInt(t.Timestamp, 10) + "|" + strconv.FormatFloat(t.Size, 'f', -1, 64)

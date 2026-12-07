@@ -74,6 +74,115 @@ func TestFetchTradesPagesUntilShort(t *testing.T) {
 	}
 }
 
+func TestFetchTradeFeedPagesUntilWindow(t *testing.T) {
+	var calls []url.Values
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		calls = append(calls, q)
+		cursor := q.Get("cursor")
+		var page []tradeWire
+		var next *string
+		if cursor == "" {
+			page = []tradeWire{
+				{ProxyWallet: "0xaaa", Side: "BUY", TokenID: "1", Size: 200, Price: 0.5, Timestamp: 300, TransactionHash: "h1", Title: "New"},
+				{ProxyWallet: "0xbbb", Side: "SELL", TokenID: "1", Size: 100, Price: 0.4, Timestamp: 250, TransactionHash: "h2", Title: "Mid"},
+			}
+			n := "page-2"
+			next = &n
+		} else {
+			page = []tradeWire{
+				{ProxyWallet: "0xccc", Side: "BUY", TokenID: "1", Size: 50, Price: 0.2, Timestamp: 50, TransactionHash: "h3", Title: "Old"},
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data":       page,
+			"pagination": pagination{HasMore: next != nil, NextCursor: next},
+		})
+	}))
+	t.Cleanup(ts.Close)
+
+	c := NewClient()
+	c.HTTP = ts.Client()
+	c.HTTP.Transport = rewriteHost(ts.URL)
+
+	trades, truncated, err := c.FetchTradeFeed(context.Background(), FetchTradeFeedOptions{
+		MinCash: 100,
+		Since:   100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if truncated {
+		t.Fatal("window ended inside the feed")
+	}
+	if len(trades) != 2 || trades[0].Title != "New" || trades[1].Title != "Mid" {
+		t.Fatalf("%+v", trades)
+	}
+	if len(calls) != 2 {
+		t.Fatalf("calls=%d", len(calls))
+	}
+	if calls[0].Get("taker_only") != "true" || calls[0].Get("filter_type") != "CASH" || calls[0].Get("filter_amount") != "100" || calls[0].Get("condition") != "" || calls[0].Get("user") != "" {
+		t.Fatalf("query=%s", calls[0].Encode())
+	}
+	if calls[1].Get("cursor") != "page-2" {
+		t.Fatalf("cursor=%s", calls[1].Get("cursor"))
+	}
+}
+
+func TestFetchTradeFeedLiveIsOnePage(t *testing.T) {
+	calls := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		n := "more"
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []tradeWire{
+				{ProxyWallet: "0xaaa", Side: "BUY", TokenID: "1", Size: 1, Price: 0.5, Timestamp: 10, TransactionHash: "h1"},
+			},
+			"pagination": pagination{HasMore: true, NextCursor: &n},
+		})
+	}))
+	t.Cleanup(ts.Close)
+
+	c := NewClient()
+	c.HTTP = ts.Client()
+	c.HTTP.Transport = rewriteHost(ts.URL)
+	trades, truncated, err := c.FetchTradeFeed(context.Background(), FetchTradeFeedOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if truncated || calls != 1 || len(trades) != 1 {
+		t.Fatalf("calls=%d truncated=%v trades=%d", calls, truncated, len(trades))
+	}
+}
+
+func TestFetchTradeFeedTruncatesAtPageBudget(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := "next"
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []tradeWire{
+				{ProxyWallet: "0xaaa", Side: "BUY", TokenID: "1", Size: 10, Price: 1, Timestamp: 500, TransactionHash: r.URL.Query().Get("cursor")},
+			},
+			"pagination": pagination{HasMore: true, NextCursor: &n},
+		})
+	}))
+	t.Cleanup(ts.Close)
+
+	c := NewClient()
+	c.HTTP = ts.Client()
+	c.HTTP.Transport = rewriteHost(ts.URL)
+	trades, truncated, err := c.FetchTradeFeed(context.Background(), FetchTradeFeedOptions{
+		Since:    1,
+		MaxPages: 2,
+		PageSize: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !truncated || len(trades) != 2 {
+		t.Fatalf("truncated=%v trades=%d", truncated, len(trades))
+	}
+}
+
 func TestTradeKey(t *testing.T) {
 	a := Trade{TransactionHash: "h", ProxyWallet: "0xAA", Asset: "1", Timestamp: 9, Size: 1.5}
 	b := a
