@@ -21,6 +21,8 @@ func MarketCommandName(c Command) (string, bool) {
 		return "obk", true
 	case CmdChart:
 		return "chart", true
+	case CmdVolume:
+		return "volume", true
 	default:
 		return "", false
 	}
@@ -41,6 +43,8 @@ func ParseMarketCommand(name string) (Command, bool) {
 		return CmdOBK, true
 	case "chart", "charts", "candle", "candles":
 		return CmdChart, true
+	case "volume", "vol":
+		return CmdVolume, true
 	default:
 		return 0, false
 	}
@@ -55,7 +59,7 @@ func OtherSource(replyID int64, replyText string, sent []SentMarket, lastCmd, la
 		cmd, cmdOK := ParseMarketCommand(row.Cmd)
 		market := strings.TrimSpace(row.Market)
 		if !cmdOK || market == "" {
-			return 0, "", "That message isn't a /pos, /holders, /ob, or /chart."
+			return 0, "", "That message isn't a /pos, /holders, /ob, /chart, or /volume."
 		}
 		return cmd, market, ""
 	}
@@ -88,7 +92,7 @@ func lastOther(lastCmd, lastMarket string) (Command, string, string) {
 	cmd, ok := ParseMarketCommand(lastCmd)
 	market := strings.TrimSpace(lastMarket)
 	if !ok || market == "" {
-		return 0, "", "Reply to a /pos, /holders, /ob, or /chart, or run one of those first."
+		return 0, "", "Reply to a /pos, /holders, /ob, /chart, or /volume, or run one of those first."
 	}
 	return cmd, market, ""
 }
@@ -110,11 +114,14 @@ func sentByID(sent []SentMarket, id int64) (SentMarket, bool) {
 // stays /holders and anything else is /pos. An order book stays /obp or /obk
 // when that was the previous command.
 func commandFromMarketText(text, lastCmd string) (Command, bool) {
-	var sawLadder, sawPosEmpty, sawHoldersEmpty, sawSide bool
+	var sawLadder, sawPosEmpty, sawHoldersEmpty, sawSide, sawVolume bool
 	for _, ln := range strings.Split(text, "\n") {
 		t := strings.TrimSpace(ln)
 		if t == "" {
 			continue
+		}
+		if isVolumeLine(t) {
+			sawVolume = true
 		}
 		if isLadderLine(t) || strings.HasPrefix(t, "Ask alert") {
 			sawLadder = true
@@ -128,6 +135,9 @@ func commandFromMarketText(text, lastCmd string) (Command, bool) {
 		if isSideHeader(t) {
 			sawSide = true
 		}
+	}
+	if sawVolume {
+		return CmdVolume, true
 	}
 	if sawLadder {
 		if c, ok := ParseMarketCommand(lastCmd); ok && (c == CmdOBP || c == CmdOBK) {
