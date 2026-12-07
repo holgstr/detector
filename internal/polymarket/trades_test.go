@@ -129,6 +129,28 @@ func TestFetchTradeFeedPagesUntilWindow(t *testing.T) {
 	}
 }
 
+func TestFetchTradeFeedCondition(t *testing.T) {
+	var got string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Query().Get("condition")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data":       []tradeWire{},
+			"pagination": pagination{},
+		})
+	}))
+	t.Cleanup(ts.Close)
+
+	c := NewClient()
+	c.HTTP = ts.Client()
+	c.HTTP.Transport = rewriteHost(ts.URL)
+	if _, _, err := c.FetchTradeFeed(context.Background(), FetchTradeFeedOptions{Condition: "0xabc"}); err != nil {
+		t.Fatal(err)
+	}
+	if got != "0xabc" {
+		t.Fatalf("condition=%q", got)
+	}
+}
+
 func TestFetchTradeFeedLiveIsOnePage(t *testing.T) {
 	calls := 0
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

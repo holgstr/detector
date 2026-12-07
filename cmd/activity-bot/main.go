@@ -27,6 +27,7 @@
 // A reply to a fill, /cash, /port, or a one-trader /net supplies the trader.
 // /lasttrades [trader] [market] [Nh] lists recent fills (default 24h; names need not be tracked; omit trader = all tracked).
 // /activity [window] is the public polymarket.com/activity tape (who bought or sold, price, dollars), at or above /minsize. A window (1h, 6h, 1d) keeps that slice; a long one shows the largest fills. Sports are included.
+// Replying to a message that names one market shows that market's tape instead.
 // /kelly <price> <fv> prints full, half, 1/3, and 1/4 Kelly % of bankroll.
 // /ob <market> prints the 4 closest Yes CLOB ticks on each side with size
 // (keyword queries pick large tracked exposure, else the most traded live market).
@@ -515,7 +516,7 @@ func (b *bot) applyMarketStick(cmd alert.ParsedCommand, replyText string) (alert
 		switch {
 		case n == 1:
 			cmd.Market = query
-		case n > 1 && commandDefaultsMarket(cmd):
+		case n > 1 && (commandDefaultsMarket(cmd) || cmd.Cmd == alert.CmdActivity):
 			note = "That message names more than one market."
 			return cmd, note
 		}
@@ -599,7 +600,7 @@ func commandVenue(c alert.Command) string {
 
 func commandNamesMarket(c alert.Command) bool {
 	switch c {
-	case alert.CmdPos, alert.CmdHolders, alert.CmdLastTrades, alert.CmdOB, alert.CmdOBP, alert.CmdOBK, alert.CmdChart, alert.CmdVolume, alert.CmdPnL,
+	case alert.CmdPos, alert.CmdHolders, alert.CmdLastTrades, alert.CmdActivity, alert.CmdOB, alert.CmdOBP, alert.CmdOBK, alert.CmdChart, alert.CmdVolume, alert.CmdPnL,
 		alert.CmdAlert, alert.CmdUnalert, alert.CmdPriceWatch, alert.CmdUnpriceWatch, alert.CmdMute, alert.CmdUnmute:
 		return true
 	default:
@@ -985,10 +986,10 @@ func replyCash(ctx context.Context, tg *telegram.Client, api *polymarket.Client,
 }
 
 func replyActivity(ctx context.Context, tg *telegram.Client, api *polymarket.Client, chatID int64, cmd alert.ParsedCommand, minUSD float64) {
-	rep, err := alert.FetchActivityFeed(ctx, api, cmd.Window, minUSD)
+	rep, err := alert.FetchActivityFeed(ctx, api, cmd.Window, minUSD, cmd.Market, sharps.List())
 	chunks := alert.FormatActivityFeed(rep)
 	if err != nil && len(rep.Fills) == 0 {
-		chunks = []string{fmt.Sprintf("Couldn't load activity: %v", err)}
+		chunks = []string{activityErr(cmd.Market, err)}
 	} else if err != nil {
 		chunks = append(chunks, fmt.Sprintf("(partial fetch: %v)", err))
 	}
@@ -997,7 +998,20 @@ func replyActivity(ctx context.Context, tg *telegram.Client, api *polymarket.Cli
 			log.Printf("reply: %v", err)
 		}
 	}
-	log.Printf("activity window=%s min=%.0f fills=%d total=%d truncated=%v", rep.Window, minUSD, len(rep.Fills), rep.Total, rep.Truncated)
+	log.Printf("activity window=%s min=%.0f market=%q fills=%d total=%d truncated=%v", rep.Window, minUSD, cmd.Market, len(rep.Fills), rep.Total, rep.Truncated)
+}
+
+func activityErr(market string, err error) string {
+	if q := strings.TrimSpace(market); q != "" {
+		low := strings.ToLower(err.Error())
+		switch {
+		case strings.Contains(low, "resolved"):
+			return fmt.Sprintf("%q is resolved, not an active market.", q)
+		case strings.Contains(low, "active market") || strings.Contains(low, "no active"):
+			return fmt.Sprintf("No active market matching %q.", q)
+		}
+	}
+	return fmt.Sprintf("Couldn't load activity: %v", err)
 }
 
 func replyLastTrades(ctx context.Context, tg *telegram.Client, api *polymarket.Client, chatID int64, cmd alert.ParsedCommand) {
