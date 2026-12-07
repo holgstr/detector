@@ -306,6 +306,45 @@ func TestParseCommand(t *testing.T) {
 	if ParseCommand("/chart 6h 12h").Cmd != CmdHelp {
 		t.Fatal("chart two windows")
 	}
+
+	got = ParseCommand("/volume")
+	if got.Cmd != CmdVolume || got.Market != "" || got.Window != 24*time.Hour || got.Lifetime {
+		t.Fatalf("volume default %+v", got)
+	}
+	got = ParseCommand("/volume@detectx_bot 6h Fed decision 2026")
+	if got.Cmd != CmdVolume || got.Market != "Fed decision 2026" || got.Window != 6*time.Hour {
+		t.Fatalf("volume window first %+v", got)
+	}
+	got = ParseCommand("/vol Fed decision 2026 7d")
+	if got.Cmd != CmdVolume || got.Market != "Fed decision 2026" || got.Window != 7*24*time.Hour {
+		t.Fatalf("volume window last %+v", got)
+	}
+	got = ParseCommand("/volume 1y")
+	if got.Cmd != CmdVolume || got.Market != "" || got.Window != 365*24*time.Hour {
+		t.Fatalf("volume year %+v", got)
+	}
+	got = ParseCommand("/volume all Aliens")
+	if got.Cmd != CmdVolume || got.Market != "Aliens" || !got.Lifetime || got.Window != 0 {
+		t.Fatalf("volume all %+v", got)
+	}
+	got = ParseCommand("/volume win all 3")
+	if got.Cmd != CmdVolume || got.Market != "win all 3" || got.Lifetime || got.Window != 24*time.Hour {
+		t.Fatalf("volume keeps all %+v", got)
+	}
+	got = ParseCommand("/volume 30d")
+	if got.Cmd != CmdVolume || got.Window != 30*24*time.Hour {
+		t.Fatalf("volume month %+v", got)
+	}
+	got = ParseCommand("/volume 1mo Andersson")
+	if got.Cmd != CmdVolume || got.Market != "Andersson" || got.Window != 30*24*time.Hour {
+		t.Fatalf("volume 1mo %+v", got)
+	}
+	if ParseCommand("/volume 6h 12h").Cmd != CmdHelp {
+		t.Fatal("volume two windows")
+	}
+	if !strings.Contains(HelpText(100), "/volume <market> [24h]") {
+		t.Fatal("help missing /volume")
+	}
 	got = ParseCommand("/chart 1m")
 	if got.Cmd != CmdChart || got.Window != 15*time.Minute {
 		t.Fatalf("chart min clamp %+v", got)
