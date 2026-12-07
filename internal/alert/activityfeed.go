@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/holgstr/detector/internal/polymarket"
+	"github.com/holgstr/detector/internal/sharps"
 )
 
 const (
@@ -30,25 +31,34 @@ type ActivityFill struct {
 // ActivityFeedReport is /activity output: the polymarket.com/activity tape.
 // Window 0 is the live page (newest fills). A window that holds more than
 // maxActivityShow fills keeps the largest ones.
+// MarketTitle is set when the tape is one market (a reply that names it).
 type ActivityFeedReport struct {
-	Window    time.Duration
-	MinUSD    float64
-	Now       time.Time
-	Total     int
-	Truncated bool
-	Capped    bool
-	Largest   bool
-	Fills     []ActivityFill
+	Window      time.Duration
+	MinUSD      float64
+	Now         time.Time
+	MarketTitle string
+	Total       int
+	Truncated   bool
+	Capped      bool
+	Largest     bool
+	Fills       []ActivityFill
 }
 
 type tradeFeedLookup interface {
 	FetchTradeFeed(ctx context.Context, opt polymarket.FetchTradeFeedOptions) ([]polymarket.Trade, bool, error)
 }
 
+type activityFeedAPI interface {
+	tradeFeedLookup
+	posMarketAPI
+	positionLookup
+}
+
 // FetchActivityFeed loads the public taker tape and builds the chat report.
 // minUSD is the chat /minsize floor. Zero leaves the API default and, on the
 // live page, does not drop small fills.
-func FetchActivityFeed(ctx context.Context, api tradeFeedLookup, window time.Duration, minUSD float64) (ActivityFeedReport, error) {
+// market, when set, is that market's tape (a reply, words, slug, or URL).
+func FetchActivityFeed(ctx context.Context, api activityFeedAPI, window time.Duration, minUSD float64, market string, wallets []sharps.Wallet) (ActivityFeedReport, error) {
 	now := time.Now()
 	opt := polymarket.FetchTradeFeedOptions{MinCash: minUSD}
 	since := int64(0)
@@ -61,13 +71,48 @@ func FetchActivityFeed(ctx context.Context, api tradeFeedLookup, window time.Dur
 	if api == nil {
 		return empty, fmt.Errorf("activity feed unavailable")
 	}
+	market = strings.TrimSpace(market)
+	if market != "" {
+		hit, err := resolvePosMarket(ctx, api, market, wallets)
+		if err != nil {
+			return empty, err
+		}
+		cid := strings.TrimSpace(hit.Market.ConditionID)
+		if cid == "" {
+			return empty, fmt.Errorf("no condition id for %q", market)
+		}
+		opt.Condition = cid
+		empty.MarketTitle = volumeTitle(hit)
+	}
 	trades, truncated, err := api.FetchTradeFeed(ctx, opt)
 	if err != nil && len(trades) == 0 {
 		empty.Truncated = truncated
 		return empty, err
 	}
+	if opt.Condition != "" {
+		trades = tradesOnMarket(trades, opt.Condition)
+	}
 	rep := BuildActivityFeed(trades, window, since, minUSD, truncated, now)
+	rep.MarketTitle = empty.MarketTitle
 	return rep, err
+}
+
+// tradesOnMarket drops rows that name a different condition. A row with no
+// condition id stays; the feed was already requested for this market.
+func tradesOnMarket(trades []polymarket.Trade, cid string) []polymarket.Trade {
+	cid = strings.TrimSpace(cid)
+	if cid == "" {
+		return trades
+	}
+	out := make([]polymarket.Trade, 0, len(trades))
+	for _, t := range trades {
+		id := strings.TrimSpace(t.ConditionID)
+		if id != "" && !strings.EqualFold(id, cid) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 func clampActivityWindow(d time.Duration) time.Duration {
@@ -206,9 +251,17 @@ func FormatActivityFeed(r ActivityFeedReport) []string {
 		return []string{body}
 	}
 
+	market := strings.TrimSpace(r.MarketTitle) != ""
 	var blocks []string
 	for _, f := range r.Fills {
 		line := fmt.Sprintf("%s %s %s at %s (%s)", f.Name, f.Verb, f.Outcome, formatCents(f.Price), formatUSD(f.USD))
+		if market {
+			if ago := formatAgo(f.Timestamp, r.Now); ago != "" {
+				line += " · " + ago
+			}
+			blocks = append(blocks, line)
+			continue
+		}
 		meta := f.Title
 		if ago := formatAgo(f.Timestamp, r.Now); ago != "" {
 			meta += " · " + ago
@@ -230,7 +283,7 @@ func activityFeedHead(r ActivityFeedReport) string {
 	var parts []string
 	if r.Largest {
 		parts = append(parts, fmt.Sprintf("Largest %d of %d", len(r.Fills), r.Total))
-	} else {
+	} else if strings.TrimSpace(r.MarketTitle) == "" {
 		parts = append(parts, "Activity")
 	}
 	if r.Window > 0 {
@@ -240,8 +293,18 @@ func activityFeedHead(r ActivityFeedReport) string {
 		parts = append(parts, "min "+formatUSD(r.MinUSD))
 	}
 	head := strings.Join(parts, " · ")
+	if t := strings.TrimSpace(r.MarketTitle); t != "" {
+		if head != "" {
+			head = t + "\n(" + head + ")"
+		} else {
+			head = t
+		}
+	}
 	if r.Capped && !r.Largest {
-		head += fmt.Sprintf("\n(Showing the %d most recent.)", len(r.Fills))
+		if head != "" {
+			head += "\n"
+		}
+		head += fmt.Sprintf("(Showing the %d most recent.)", len(r.Fills))
 	}
 	return head
 }

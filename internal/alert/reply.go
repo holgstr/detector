@@ -53,9 +53,23 @@ func polymarketURLs(text string) []string {
 func marketsFromLines(text string) []string {
 	lines := strings.Split(text, "\n")
 	var found []string
+	prevActivity := false
 	for i := 0; i < len(lines); i++ {
 		line := strings.TrimSpace(lines[i])
-		if line == "" {
+		if line == "" || isNote(line) {
+			continue
+		}
+		if isActivityBanner(line) {
+			prevActivity = false
+			continue
+		}
+		if isActivityLine(line) {
+			prevActivity = true
+			continue
+		}
+		if prevActivity {
+			// The line under a global-tape row is that fill's market, not a new one.
+			prevActivity = false
 			continue
 		}
 		if isFillLine(line) {
@@ -104,13 +118,13 @@ func headerMarket(text string) (string, bool) {
 		}
 		body = append(body, t)
 	}
-	if head == "" || len(body) == 0 || isFillLine(head) || isStatus(head) {
+	if head == "" || len(body) == 0 || isFillLine(head) || isStatus(head) || isActivityBanner(head) {
 		return "", false
 	}
 	if title, ok := splitTrailingSide(head); ok && watchBody(body) {
 		return title, true
 	}
-	if bookOrPosBody(body) || pnlBody(body) {
+	if bookOrPosBody(body) || pnlBody(body) || activityBody(body) {
 		return head, true
 	}
 	if allFills(body) {
@@ -156,7 +170,7 @@ func singleLineMarket(text string) (string, bool) {
 		return "", false
 	}
 	line := strings.TrimSpace(text)
-	if len(line) < 3 || strings.HasPrefix(line, "/") || isStatus(line) || isFillLine(line) || isLadderLine(line) || isNote(line) {
+	if len(line) < 3 || strings.HasPrefix(line, "/") || isStatus(line) || isFillLine(line) || isActivityLine(line) || isLadderLine(line) || isNote(line) {
 		return "", false
 	}
 	if _, ok := netOrPortTitle(line); ok {
@@ -180,11 +194,36 @@ func bookOrPosBody(lines []string) bool {
 		if isLadderLine(ln) || isSideHeader(ln) || isVolumeLine(ln) || strings.HasPrefix(ln, "Yes ≤") || strings.HasPrefix(ln, "Yes <=") || strings.HasPrefix(ln, "Ask alert") {
 			return true
 		}
-		if strings.HasPrefix(ln, "No tracked holdings") || strings.HasPrefix(ln, "No holders") || ln == "No CLOB depth." || ln == "No orders." {
+		if strings.HasPrefix(ln, "No tracked holdings") || strings.HasPrefix(ln, "No holders") || strings.HasPrefix(ln, "No fills") || ln == "No CLOB depth." || ln == "No orders." {
 			return true
 		}
 	}
 	return false
+}
+
+func activityBody(lines []string) bool {
+	if len(lines) == 0 {
+		return false
+	}
+	for _, ln := range lines {
+		if !isActivityLine(ln) {
+			return false
+		}
+	}
+	return true
+}
+
+func isActivityLine(s string) bool {
+	s = strings.TrimSpace(s)
+	if !strings.Contains(s, " at ") {
+		return false
+	}
+	return strings.Contains(s, " bought ") || strings.Contains(s, " sold ")
+}
+
+func isActivityBanner(s string) bool {
+	s = strings.TrimSpace(s)
+	return s == "Activity" || strings.HasPrefix(s, "Activity ") || strings.HasPrefix(s, "Largest ")
 }
 
 func watchBody(lines []string) bool {
@@ -233,7 +272,7 @@ func isFillLine(line string) bool {
 
 func isMarketTitleLine(s string) bool {
 	s = strings.TrimSpace(s)
-	if s == "" || isFillLine(s) || isPositionLine(s) || isLadderLine(s) || isSideHeader(s) || isVolumeLine(s) || isNote(s) || isStatus(s) {
+	if s == "" || isFillLine(s) || isActivityLine(s) || isActivityBanner(s) || isPositionLine(s) || isLadderLine(s) || isSideHeader(s) || isVolumeLine(s) || isNote(s) || isStatus(s) {
 		return false
 	}
 	if _, ok := netOrPortTitle(s); ok {

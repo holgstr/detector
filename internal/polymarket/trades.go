@@ -132,18 +132,21 @@ const (
 	tradeFeedWindowLimit = 500
 )
 
-// FetchTradeFeedOptions pages the public /v2/trades tape (no user, no market).
+// FetchTradeFeedOptions pages the public /v2/trades tape.
 // That is the polymarket.com/activity feed: each fill once, on the taker side.
 // Since stops the walk once a page is older than that epoch second (0 = first page only).
 // MinCash sets filter_type=CASH and filter_amount; 0 leaves the API default.
+// Condition, when set, is that market's condition id, so the tape is one market.
 type FetchTradeFeedOptions struct {
-	MinCash  float64
-	Since    int64
-	PageSize int
-	MaxPages int
+	MinCash   float64
+	Since     int64
+	PageSize  int
+	MaxPages  int
+	Condition string
 }
 
-// FetchTradeFeed returns the global taker tape, newest first.
+// FetchTradeFeed returns the taker tape, newest first.
+// Condition limits it to one market; empty is the global tape.
 // truncated is true when the page budget ran out before Since.
 func (c *Client) FetchTradeFeed(ctx context.Context, opt FetchTradeFeedOptions) ([]Trade, bool, error) {
 	pageSize := opt.PageSize
@@ -175,6 +178,9 @@ func (c *Client) FetchTradeFeed(ctx context.Context, opt FetchTradeFeedOptions) 
 		q := url.Values{}
 		q.Set("taker_only", "true")
 		q.Set("limit", strconv.Itoa(pageSize))
+		if cid := strings.TrimSpace(opt.Condition); cid != "" {
+			q.Set("condition", cid)
+		}
 		if opt.MinCash > 0 {
 			q.Set("filter_type", "CASH")
 			q.Set("filter_amount", strconv.FormatFloat(opt.MinCash, 'f', -1, 64))

@@ -203,6 +203,27 @@ func TestApplyMarketStickUsesReply(t *testing.T) {
 	}
 }
 
+func TestApplyMarketStickActivityReply(t *testing.T) {
+	fill := alert.Format(alert.Alert{
+		Name: "SnowLover7", Side: "BUY", Outcome: "No", Size: 32000, Price: 0.32,
+		Title: "Fed decision in September?",
+	})
+	b := &bot{state: &alert.State{LastMarketQuery: "Aliens", LastMarketCmd: "ob"}}
+	cmd, note := b.applyMarketStick(alert.ParsedCommand{Cmd: alert.CmdActivity}, "")
+	if note != "" || cmd.Market != "" || b.state.LastMarketQuery != "Aliens" {
+		t.Fatalf("bare stays global %+v note %q state %+v", cmd, note, b.state)
+	}
+	cmd, note = b.applyMarketStick(alert.ParsedCommand{Cmd: alert.CmdActivity, Window: 6 * time.Hour}, fill)
+	if note != "" || cmd.Market != "Fed decision in September?" || cmd.Window != 6*time.Hour {
+		t.Fatalf("reply %+v note %q", cmd, note)
+	}
+	many := "Snow\n+10 YES  Fed decision?\n\nBob\n-5 NO  Other market"
+	cmd, note = b.applyMarketStick(alert.ParsedCommand{Cmd: alert.CmdActivity}, many)
+	if note == "" || cmd.Market != "" {
+		t.Fatalf("ambiguous %+v note %q", cmd, note)
+	}
+}
+
 func TestApplyMarketStickPnL(t *testing.T) {
 	fill := alert.Format(alert.Alert{
 		Name: "SnowLover7", Side: "BUY", Outcome: "No", Size: 32000, Price: 0.32,
