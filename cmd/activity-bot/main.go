@@ -26,6 +26,7 @@
 // A reply that names one market, or the previous market command, supplies the market.
 // A reply to a fill, /cash, /port, or a one-trader /net supplies the trader.
 // /lasttrades [trader] [market] [Nh] lists recent fills (default 24h; names need not be tracked; omit trader = all tracked).
+// /activity [window] is the public polymarket.com/activity tape (who bought or sold, price, dollars), at or above /minsize. A window (1h, 6h, 1d) keeps that slice; a long one shows the largest fills. Sports are included.
 // /kelly <price> <fv> prints full, half, 1/3, and 1/4 Kelly % of bankroll.
 // /ob <market> prints the 4 closest Yes CLOB ticks on each side with size
 // (keyword queries pick large tracked exposure, else the most traded live market).
@@ -431,6 +432,9 @@ func handleUpdate(ctx context.Context, tg *telegram.Client, api *polymarket.Clie
 	}
 	if cmd.Cmd == alert.CmdLastTrades {
 		replyLastTrades(ctx, tg, api, chatID, cmd)
+	}
+	if cmd.Cmd == alert.CmdActivity {
+		replyActivity(ctx, tg, api, chatID, cmd, min)
 	}
 	if cmd.Cmd == alert.CmdOB {
 		replyOB(ctx, tg, api, b, chatID, cmd)
@@ -978,6 +982,22 @@ func replyCash(ctx context.Context, tg *telegram.Client, api *polymarket.Client,
 		log.Printf("reply: %v", err)
 	}
 	log.Printf("cash trader=%s usd=%.2f", w.Name, usd)
+}
+
+func replyActivity(ctx context.Context, tg *telegram.Client, api *polymarket.Client, chatID int64, cmd alert.ParsedCommand, minUSD float64) {
+	rep, err := alert.FetchActivityFeed(ctx, api, cmd.Window, minUSD)
+	chunks := alert.FormatActivityFeed(rep)
+	if err != nil && len(rep.Fills) == 0 {
+		chunks = []string{fmt.Sprintf("Couldn't load activity: %v", err)}
+	} else if err != nil {
+		chunks = append(chunks, fmt.Sprintf("(partial fetch: %v)", err))
+	}
+	for _, text := range chunks {
+		if err := tg.SendMessage(ctx, chatID, text); err != nil {
+			log.Printf("reply: %v", err)
+		}
+	}
+	log.Printf("activity window=%s min=%.0f fills=%d total=%d truncated=%v", rep.Window, minUSD, len(rep.Fills), rep.Total, rep.Truncated)
 }
 
 func replyLastTrades(ctx context.Context, tg *telegram.Client, api *polymarket.Client, chatID int64, cmd alert.ParsedCommand) {
