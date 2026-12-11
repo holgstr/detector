@@ -12,6 +12,8 @@ import (
 
 const muteUsage = "Usage: /mute <market> — hides buy and sell alerts for every option on that event (words, slug, or URL). /muted lists them. /unmute turns one back on."
 
+const muteWordUsage = "Usage: /muteword <word> — hides buy and sell alerts when the market name contains that word. /muteword lists them. /unmuteword turns one back on."
+
 type eventListingAPI interface {
 	FetchEventListing(ctx context.Context, eventSlug string) (polymarket.EventListing, error)
 }
@@ -318,6 +320,146 @@ func muteQueryMatch(ev MutedEvent, q string) bool {
 		}
 	}
 	return true
+}
+
+// AddMuteWord records a market-name keyword. already is true when that
+// word was already muted. A word shorter than 2 characters is rejected.
+func (s *State) AddMuteWord(raw string) (word string, already bool, errMsg string) {
+	word = canonicalMuteWord(raw)
+	if len([]rune(word)) < 2 {
+		return "", false, muteWordUsage
+	}
+	if s == nil {
+		return word, false, ""
+	}
+	for _, old := range s.MuteWords {
+		if old == word {
+			return word, true, ""
+		}
+	}
+	s.MuteWords = append(s.MuteWords, word)
+	return word, false, ""
+}
+
+// RemoveMuteWord drops one muted keyword.
+// hits is how many matched; the word is removed only when hits == 1.
+// An empty query removes the only muted word.
+func (s *State) RemoveMuteWord(raw string) (string, int) {
+	if s == nil || len(s.MuteWords) == 0 {
+		return "", 0
+	}
+	q := canonicalMuteWord(raw)
+	if q == "" {
+		if len(s.MuteWords) == 1 {
+			got := s.MuteWords[0]
+			s.MuteWords = nil
+			return got, 1
+		}
+		return "", len(s.MuteWords)
+	}
+	idx := muteWordHits(s.MuteWords, q)
+	if len(idx) != 1 {
+		return "", len(idx)
+	}
+	got := s.MuteWords[idx[0]]
+	s.MuteWords = append(s.MuteWords[:idx[0]], s.MuteWords[idx[0]+1:]...)
+	if len(s.MuteWords) == 0 {
+		s.MuteWords = nil
+	}
+	return got, 1
+}
+
+// MutedByWord reports whether the market name shown on a fill contains a
+// muted keyword. Title is the name; slug is used when the title is empty.
+func (s *State) MutedByWord(title, slug string) bool {
+	if s == nil || len(s.MuteWords) == 0 {
+		return false
+	}
+	name := strings.TrimSpace(title)
+	if name == "" {
+		name = strings.TrimSpace(slug)
+	}
+	if name == "" {
+		return false
+	}
+	low := strings.ToLower(name)
+	for _, w := range s.MuteWords {
+		if w != "" && strings.Contains(low, w) {
+			return true
+		}
+	}
+	return false
+}
+
+func canonicalMuteWord(raw string) string {
+	q := strings.TrimSpace(raw)
+	if n := len(q); n >= 2 {
+		if (q[0] == '"' && q[n-1] == '"') || (q[0] == '\'' && q[n-1] == '\'') {
+			q = strings.TrimSpace(q[1 : n-1])
+		}
+	}
+	return strings.ToLower(strings.Join(strings.Fields(q), " "))
+}
+
+func muteWordHits(words []string, q string) []int {
+	var exact []int
+	var partial []int
+	for i, w := range words {
+		if w == q {
+			exact = append(exact, i)
+			continue
+		}
+		if strings.Contains(w, q) {
+			partial = append(partial, i)
+		}
+	}
+	if len(exact) > 0 {
+		return exact
+	}
+	return partial
+}
+
+// FormatMuteWordList is /muteword with no word.
+func FormatMuteWordList(words []string) string {
+	rows := append([]string(nil), words...)
+	if len(rows) == 0 {
+		return "No muted words."
+	}
+	sort.Strings(rows)
+	var b strings.Builder
+	b.WriteString("Muted words:")
+	for _, w := range rows {
+		b.WriteByte('\n')
+		b.WriteString(w)
+	}
+	return b.String()
+}
+
+// FormatMuteOverview is /mute with no market: events, then keywords.
+func FormatMuteOverview(events []MutedEvent, words []string) string {
+	if len(events) == 0 && len(words) == 0 {
+		return "No muted events."
+	}
+	if len(words) == 0 {
+		return FormatMuteList(events)
+	}
+	if len(events) == 0 {
+		return FormatMuteWordList(words)
+	}
+	return FormatMuteList(events) + "\n\n" + FormatMuteWordList(words)
+}
+
+// FormatMutedWord confirms a keyword mute.
+func FormatMutedWord(word string, already bool) string {
+	if already {
+		return fmt.Sprintf("Already muting markets whose name contains %q.", word)
+	}
+	return fmt.Sprintf("Muted markets whose name contains %q.\nBuy and sell alerts stay off.", word)
+}
+
+// FormatUnmutedWord confirms a keyword mute was removed.
+func FormatUnmutedWord(word string) string {
+	return fmt.Sprintf("Unmuted markets whose name contains %q.", word)
 }
 
 // FormatMuteList is /mute or /muted with no market.

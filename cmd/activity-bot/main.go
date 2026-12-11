@@ -48,6 +48,8 @@
 // /mute <market> hides buy and sell alerts for every option on that event
 // (one option's name, slug, or URL is enough; /untrack is the same).
 // /mute lists them. /unmute <market> shows that event again.
+// /muteword <word> hides buy and sell alerts whose market name contains that
+// word (/mute word <word> is the same). /unmuteword turns one back on.
 // /tracked lists watched names; /add and /unadd take a wallet id or name (name → current id).
 // /update pulls origin/main, rebuilds, and restarts (bound chat only).
 package main
@@ -472,6 +474,12 @@ func handleUpdate(ctx context.Context, tg *telegram.Client, api *polymarket.Clie
 	}
 	if cmd.Cmd == alert.CmdUnmute {
 		replyUnmute(ctx, tg, api, b, chatID, cmd)
+	}
+	if cmd.Cmd == alert.CmdMuteWord {
+		replyMuteWord(ctx, tg, b, chatID, cmd)
+	}
+	if cmd.Cmd == alert.CmdUnmuteWord {
+		replyUnmuteWord(ctx, tg, b, chatID, cmd)
 	}
 	if cmd.Cmd == alert.CmdCancel {
 		replyCancel(ctx, tg, b, chatID)
@@ -1422,7 +1430,7 @@ func replyMute(ctx context.Context, tg *telegram.Client, api *polymarket.Client,
 	query := strings.TrimSpace(cmd.Market)
 	if query == "" {
 		b.mu.Lock()
-		list := alert.FormatMuteList(b.state.Muted)
+		list := alert.FormatMuteOverview(b.state.Muted, b.state.MuteWords)
 		b.mu.Unlock()
 		if err := tg.SendMessage(ctx, chatID, list); err != nil {
 			log.Printf("reply: %v", err)
@@ -1498,6 +1506,68 @@ func replyUnmute(ctx context.Context, tg *telegram.Client, api *polymarket.Clien
 		log.Printf("reply: %v", err)
 	}
 	log.Printf("unmute query=%q ok=%v", query, ok)
+}
+
+func replyMuteWord(ctx context.Context, tg *telegram.Client, b *bot, chatID int64, cmd alert.ParsedCommand) {
+	query := strings.TrimSpace(cmd.Query)
+	if query == "" {
+		b.mu.Lock()
+		list := alert.FormatMuteWordList(b.state.MuteWords)
+		b.mu.Unlock()
+		if err := tg.SendMessage(ctx, chatID, list); err != nil {
+			log.Printf("reply: %v", err)
+		}
+		return
+	}
+	b.mu.Lock()
+	word, already, errMsg := b.state.AddMuteWord(query)
+	if errMsg == "" {
+		if err := alert.SaveState(b.path, b.state); err != nil {
+			log.Printf("save state: %v", err)
+		}
+	}
+	b.mu.Unlock()
+	msg := errMsg
+	if msg == "" {
+		msg = alert.FormatMutedWord(word, already)
+	}
+	if err := tg.SendMessage(ctx, chatID, msg); err != nil {
+		log.Printf("reply: %v", err)
+	}
+	if errMsg == "" {
+		log.Printf("mute word %q already=%v", word, already)
+	}
+}
+
+func replyUnmuteWord(ctx context.Context, tg *telegram.Client, b *bot, chatID int64, cmd alert.ParsedCommand) {
+	query := strings.TrimSpace(cmd.Query)
+	b.mu.Lock()
+	got, hits := b.state.RemoveMuteWord(query)
+	if hits == 1 {
+		if err := alert.SaveState(b.path, b.state); err != nil {
+			log.Printf("save state: %v", err)
+		}
+		b.mu.Unlock()
+		if err := tg.SendMessage(ctx, chatID, alert.FormatUnmutedWord(got)); err != nil {
+			log.Printf("reply: %v", err)
+		}
+		log.Printf("unmute word %q", got)
+		return
+	}
+	list := alert.FormatMuteWordList(b.state.MuteWords)
+	b.mu.Unlock()
+	msg := list
+	switch {
+	case hits > 1:
+		msg = "Which word? /unmuteword <word>\n" + list
+	case query != "" && hits == 0 && list != "No muted words.":
+		msg = fmt.Sprintf("%q isn't a muted word.\n%s", query, list)
+	case query != "" && hits == 0:
+		msg = fmt.Sprintf("%q isn't a muted word.", strings.TrimSpace(query))
+	}
+	if err := tg.SendMessage(ctx, chatID, msg); err != nil {
+		log.Printf("reply: %v", err)
+	}
 }
 
 func replyUnpriceWatch(ctx context.Context, tg *telegram.Client, b *bot, chatID int64, cmd alert.ParsedCommand) {
