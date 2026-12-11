@@ -448,7 +448,27 @@ func TestParseCommand(t *testing.T) {
 	if got.Cmd != CmdUnmute || got.Market != "Next Chancellor" {
 		t.Fatalf("unmute %+v", got)
 	}
-	if !strings.Contains(HelpText(100), "/mute <market>") || !strings.Contains(HelpText(100), "/unmute <market>") {
+	got = ParseCommand("/muteword@detectx_bot Bitcoin")
+	if got.Cmd != CmdMuteWord || got.Query != "Bitcoin" {
+		t.Fatalf("muteword %+v", got)
+	}
+	got = ParseCommand("/mute word up or down")
+	if got.Cmd != CmdMuteWord || got.Query != "up or down" {
+		t.Fatalf("mute word %+v", got)
+	}
+	got = ParseCommand("/mute keyword")
+	if got.Cmd != CmdMuteWord || got.Query != "" {
+		t.Fatalf("mute keyword list %+v", got)
+	}
+	got = ParseCommand("/unmuteword bitcoin")
+	if got.Cmd != CmdUnmuteWord || got.Query != "bitcoin" {
+		t.Fatalf("unmuteword %+v", got)
+	}
+	got = ParseCommand("/unmute word bitcoin")
+	if got.Cmd != CmdUnmuteWord || got.Query != "bitcoin" {
+		t.Fatalf("unmute word %+v", got)
+	}
+	if !strings.Contains(HelpText(100), "/mute <market>") || !strings.Contains(HelpText(100), "/unmute <market>") || !strings.Contains(HelpText(100), "/muteword <word>") || !strings.Contains(HelpText(100), "/unmuteword <word>") {
 		t.Fatal(HelpText(100))
 	}
 }

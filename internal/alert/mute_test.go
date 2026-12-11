@@ -77,6 +77,90 @@ func TestUnmuteQuery(t *testing.T) {
 	}
 }
 
+func TestMuteWordHidesMarketName(t *testing.T) {
+	s := &State{}
+	word, already, errMsg := s.AddMuteWord(` "Up or Down" `)
+	if errMsg != "" || already || word != "up or down" {
+		t.Fatalf("add %q already=%v err=%q", word, already, errMsg)
+	}
+	if _, already, errMsg = s.AddMuteWord("UP OR DOWN"); !already || errMsg != "" {
+		t.Fatalf("repeat already=%v err=%q", already, errMsg)
+	}
+	if _, _, errMsg = s.AddMuteWord("a"); errMsg == "" || !strings.Contains(errMsg, "/muteword") {
+		t.Fatalf("short %q", errMsg)
+	}
+	if !s.MutedByWord("Bitcoin Up or Down - 5m", "something-else") {
+		t.Fatal("title should match")
+	}
+	if s.MutedByWord("Fed decision in September?", "bitcoin-up-or-down") {
+		t.Fatal("slug should not match when the title is a different market")
+	}
+	if _, _, errMsg = s.AddMuteWord("bitcoin"); errMsg != "" {
+		t.Fatal(errMsg)
+	}
+	if !s.MutedByWord("", "Bitcoin-Up-or-Down") {
+		t.Fatal("empty title should fall back to the slug")
+	}
+	if s.MutedByWord("Next German Chancellor", "merz") {
+		t.Fatal("other market")
+	}
+
+	w := "0xc8b9a30184244d427169cf62485dde6041b2b836"
+	s.Seeded = true
+	s.Seen = map[string]int64{}
+	btc := act(w, "btc-up", "BUY", "Yes", 400, 0.4, 20, "btc")
+	btc.Title = "Bitcoin Up or Down - 5m"
+	btc.ConditionID = "0xbtc"
+	keep := act(w, "election", "BUY", "Yes", 200, 0.4, 22, "keep")
+	p, err := BuildPlanAt(context.Background(), fakeSports{}, s, []polymarket.Activity{btc, keep}, 10, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Alerts) != 1 || p.Alerts[0].Slug != "election" {
+		t.Fatalf("alerts %+v", p.Alerts)
+	}
+	if len(p.DropKeys) != 1 {
+		t.Fatalf("drop %v", p.DropKeys)
+	}
+
+	if FormatMutedWord(word, false) != "Muted markets whose name contains \"up or down\".\nBuy and sell alerts stay off." {
+		t.Fatal(FormatMutedWord(word, false))
+	}
+	if FormatMuteOverview(nil, s.MuteWords) != "Muted words:\nbitcoin\nup or down" {
+		t.Fatal(FormatMuteOverview(nil, s.MuteWords))
+	}
+	if FormatMuteOverview(nil, nil) != "No muted events." {
+		t.Fatal(FormatMuteOverview(nil, nil))
+	}
+	got, hits := s.RemoveMuteWord("down")
+	if hits != 1 || got != "up or down" || len(s.MuteWords) != 1 {
+		t.Fatalf("remove %+v hits=%d left=%v", got, hits, s.MuteWords)
+	}
+	if FormatUnmutedWord(got) != `Unmuted markets whose name contains "up or down".` {
+		t.Fatal(FormatUnmutedWord(got))
+	}
+}
+
+func TestRemoveMuteWordAmbiguous(t *testing.T) {
+	s := &State{MuteWords: []string{"up", "up or down", "bitcoin"}}
+	if _, hits := s.RemoveMuteWord(""); hits != 3 || len(s.MuteWords) != 3 {
+		t.Fatalf("bare %d", hits)
+	}
+	got, hits := s.RemoveMuteWord("up")
+	if hits != 1 || got != "up" || len(s.MuteWords) != 2 {
+		t.Fatalf("exact %+v hits=%d left=%v", got, hits, s.MuteWords)
+	}
+	if _, hits = s.RemoveMuteWord("nope"); hits != 0 {
+		t.Fatalf("miss %d", hits)
+	}
+	if got, hits = s.RemoveMuteWord(""); hits != 2 {
+		t.Fatalf("two left %+v %d", got, hits)
+	}
+	if FormatMuteWordList(s.MuteWords) != "Muted words:\nbitcoin\nup or down" {
+		t.Fatal(FormatMuteWordList(s.MuteWords))
+	}
+}
+
 func TestBuildPlanDropsMutedEvent(t *testing.T) {
 	w := "0xc8b9a30184244d427169cf62485dde6041b2b836"
 	s := &State{Seeded: true, Seen: map[string]int64{}}

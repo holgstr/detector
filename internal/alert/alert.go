@@ -46,6 +46,8 @@ type State struct {
 	// Muted events are left out of buy and sell alerts. Every option on the
 	// event is included.
 	Muted []MutedEvent `json:"muted,omitempty"`
+	// MuteWords hide buy and sell alerts whose market name contains the word.
+	MuteWords []string `json:"mute_words,omitempty"`
 	// LastOBQuery is the older order-book memory. New runs copy the last market
 	// here too; it is only read when LastMarketQuery is still empty.
 	LastOBQuery string `json:"last_ob_query,omitempty"`
@@ -316,7 +318,7 @@ func BuildPlanAt(ctx context.Context, api sportsLookup, s *State, acts []polymar
 			stale++
 			continue
 		}
-		if s.MutedActivity(a.EventSlug, a.ConditionID, a.Slug) {
+		if s.MutedActivity(a.EventSlug, a.ConditionID, a.Slug) || s.MutedByWord(a.Title, a.Slug) {
 			drop = append(drop, key)
 			continue
 		}
