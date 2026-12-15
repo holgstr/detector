@@ -326,6 +326,14 @@ func TestParseCommand(t *testing.T) {
 	if got.Cmd != CmdChart || got.Market != "" || got.Window != 24*time.Hour {
 		t.Fatalf("chart bare hours %+v", got)
 	}
+	got = ParseCommand("/chartall 6h Fed decision")
+	if got.Cmd != CmdChartAll || got.Market != "Fed decision" || got.Window != 6*time.Hour {
+		t.Fatalf("chartall %+v", got)
+	}
+	got = ParseCommand("/chart-all")
+	if got.Cmd != CmdChartAll || got.Market != "" || got.Window != 24*time.Hour {
+		t.Fatalf("chartall default %+v", got)
+	}
 	got = ParseCommand("/chart 15m Andersson")
 	if got.Cmd != CmdChart || got.Market != "Andersson" || got.Window != 15*time.Minute {
 		t.Fatalf("chart minutes %+v", got)

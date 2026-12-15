@@ -24,6 +24,7 @@ func TestFetchEventMarketsYesPrice(t *testing.T) {
 						"question":       "Will A win?",
 						"groupItemTitle": "Candidate A",
 						"outcomes":       `["Yes","No"]`,
+						"clobTokenIds":   `["yes-a","no-a"]`,
 						"outcomePrices":  `["0.62","0.38"]`,
 						"active":         true,
 						"volume24hr":     10,
@@ -60,7 +61,7 @@ func TestFetchEventMarketsYesPrice(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("len=%d %+v", len(got), got)
 	}
-	if got[0].Market.ConditionID != "0xaaa" || got[0].YesPrice != 0.62 || got[0].GroupItemTitle != "Candidate A" {
+	if got[0].Market.ConditionID != "0xaaa" || got[0].YesPrice != 0.62 || got[0].GroupItemTitle != "Candidate A" || len(got[0].Market.TokenIDs) != 2 || got[0].Market.TokenIDs[0] != "yes-a" {
 		t.Fatalf("a %+v", got[0])
 	}
 	if got[0].Market.URL != "https://polymarket.com/event/senate-race/cand-a" {

@@ -21,6 +21,8 @@ func MarketCommandName(c Command) (string, bool) {
 		return "obk", true
 	case CmdChart:
 		return "chart", true
+	case CmdChartAll:
+		return "chartall", true
 	case CmdVolume:
 		return "volume", true
 	default:
@@ -41,6 +43,8 @@ func ParseMarketCommand(name string) (Command, bool) {
 		return CmdOBP, true
 	case "obk":
 		return CmdOBK, true
+	case "chartall", "chart-all", "chartsall":
+		return CmdChartAll, true
 	case "chart", "charts", "candle", "candles":
 		return CmdChart, true
 	case "volume", "vol":

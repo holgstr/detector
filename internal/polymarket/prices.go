@@ -23,18 +23,13 @@ type PriceHistory struct {
 }
 
 // FetchYesPriceHistory loads sampled Yes prices (or the first outcome) between
-// start and end. fidelityMin is the sample spacing in minutes (minimum 1).
+// start and end. fidelityMin is ignored: CLOB /prices-history was removed, and
+// Data API v2 picks a bucket that still has data for the window.
 // The series is one price per sample, ordered oldest-first.
 func (c *Client) FetchYesPriceHistory(ctx context.Context, conditionID string, start, end int64, fidelityMin int) (PriceHistory, error) {
 	conditionID = strings.TrimSpace(conditionID)
 	if conditionID == "" {
 		return PriceHistory{}, fmt.Errorf("empty condition id")
-	}
-	if end <= start {
-		return PriceHistory{}, fmt.Errorf("empty price window")
-	}
-	if fidelityMin < 1 {
-		fidelityMin = 1
 	}
 	g, err := c.fetchGammaByCondition(ctx, conditionID)
 	if err != nil {
@@ -45,29 +40,52 @@ func (c *Client) FetchYesPriceHistory(ctx context.Context, conditionID string, s
 	if err != nil {
 		return PriceHistory{}, err
 	}
-	q := url.Values{}
-	q.Set("market", token)
-	q.Set("startTs", strconv.FormatInt(start, 10))
-	q.Set("endTs", strconv.FormatInt(end, 10))
-	q.Set("fidelity", strconv.Itoa(fidelityMin))
-	var body struct {
-		History []struct {
-			T int64   `json:"t"`
-			P float64 `json:"p"`
-		} `json:"history"`
-	}
-	if err := c.getJSON(ctx, c.clobAPI()+"/prices-history?"+q.Encode(), &body); err != nil {
+	h, err := c.FetchTokenPriceHistory(ctx, token, start, end)
+	if err != nil {
 		return PriceHistory{}, err
 	}
-	pts := make([]PricePoint, 0, len(body.History))
-	for _, row := range body.History {
-		if row.T < start || row.T > end {
-			continue
+	h.Outcome = outcome
+	return h, nil
+}
+
+// FetchTokenPriceHistory loads one outcome token's prices from Data API v2.
+// start and end are unix seconds, inclusive. Windows longer than 15 days use
+// an interval preset, because an explicit start/end is rejected past that.
+func (c *Client) FetchTokenPriceHistory(ctx context.Context, tokenID string, start, end int64) (PriceHistory, error) {
+	tokenID = strings.TrimSpace(tokenID)
+	if tokenID == "" {
+		return PriceHistory{}, fmt.Errorf("empty token id")
+	}
+	if end <= start {
+		return PriceHistory{}, fmt.Errorf("empty price window")
+	}
+	q := priceHistoryQuery(tokenID, start, end)
+	pts := make([]PricePoint, 0, 256)
+	for page := 0; page < 8; page++ {
+		var body struct {
+			Data []struct {
+				Price     float64 `json:"price"`
+				Timestamp int64   `json:"timestamp"`
+			} `json:"data"`
+			Pagination pagination `json:"pagination"`
 		}
-		if row.P < 0 || row.P > 1 {
-			continue
+		if err := c.getJSON(ctx, c.dataAPI()+"/v2/prices-history?"+q.Encode(), &body); err != nil {
+			return PriceHistory{}, err
 		}
-		pts = append(pts, PricePoint{Time: row.T, Price: row.P})
+		for _, row := range body.Data {
+			if row.Timestamp < start || row.Timestamp > end {
+				continue
+			}
+			if row.Price < 0 || row.Price > 1 {
+				continue
+			}
+			pts = append(pts, PricePoint{Time: row.Timestamp, Price: row.Price})
+		}
+		next := body.Pagination.next()
+		if next == "" || !body.Pagination.HasMore {
+			break
+		}
+		q.Set("cursor", next)
 	}
 	sort.Slice(pts, func(i, j int) bool {
 		if pts[i].Time == pts[j].Time {
@@ -75,7 +93,30 @@ func (c *Client) FetchYesPriceHistory(ctx context.Context, conditionID string, s
 		}
 		return pts[i].Time < pts[j].Time
 	})
-	return PriceHistory{Outcome: outcome, TokenID: token, Points: pts}, nil
+	return PriceHistory{TokenID: tokenID, Points: pts}, nil
+}
+
+// priceHistoryQuery builds a Data API v2 window.
+// start/end is capped at 15 days. Up to 30 days uses interval=1m.
+// Longer charts use interval=max at 3-hour buckets, which are kept indefinitely,
+// and the caller drops points outside [start, end].
+func priceHistoryQuery(tokenID string, start, end int64) url.Values {
+	q := url.Values{}
+	q.Set("token_id", tokenID)
+	const day = int64(24 * 60 * 60)
+	span := end - start
+	switch {
+	case span <= 15*day:
+		q.Set("start", strconv.FormatInt(start, 10))
+		// end is exclusive on v2; +1 keeps a sample timestamped at end.
+		q.Set("end", strconv.FormatInt(end+1, 10))
+	case span <= 30*day:
+		q.Set("interval", "1m")
+	default:
+		q.Set("interval", "max")
+		q.Set("bucket_seconds", "10800")
+	}
+	return q
 }
 
 func yesToken(m Market) (outcome, token string, err error) {
