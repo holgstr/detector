@@ -458,6 +458,9 @@ func handleUpdate(ctx context.Context, tg *telegram.Client, api *polymarket.Clie
 	if cmd.Cmd == alert.CmdVolume {
 		replyVolume(ctx, tg, api, b, chatID, cmd)
 	}
+	if cmd.Cmd == alert.CmdRules {
+		replyRules(ctx, tg, api, b, chatID, cmd)
+	}
 	if cmd.Cmd == alert.CmdOther {
 		replyOther(ctx, tg, api, books, kbooks, b, chatID, u.Message.ReplyTo)
 	}
@@ -599,7 +602,7 @@ func sameVenue(cmd alert.Command, lastCmd string) bool {
 
 func commandVenue(c alert.Command) string {
 	switch c {
-	case alert.CmdPos, alert.CmdHolders, alert.CmdOB, alert.CmdChart, alert.CmdChartAll, alert.CmdVolume, alert.CmdPnL, alert.CmdAlert, alert.CmdUnalert, alert.CmdPriceWatch, alert.CmdUnpriceWatch, alert.CmdMute, alert.CmdUnmute:
+	case alert.CmdPos, alert.CmdHolders, alert.CmdOB, alert.CmdChart, alert.CmdChartAll, alert.CmdVolume, alert.CmdRules, alert.CmdPnL, alert.CmdAlert, alert.CmdUnalert, alert.CmdPriceWatch, alert.CmdUnpriceWatch, alert.CmdMute, alert.CmdUnmute:
 		return "poly"
 	case alert.CmdOBP:
 		return "pascal"
@@ -612,7 +615,7 @@ func commandVenue(c alert.Command) string {
 
 func commandNamesMarket(c alert.Command) bool {
 	switch c {
-	case alert.CmdPos, alert.CmdHolders, alert.CmdLastTrades, alert.CmdActivity, alert.CmdOB, alert.CmdOBP, alert.CmdOBK, alert.CmdChart, alert.CmdChartAll, alert.CmdVolume, alert.CmdPnL,
+	case alert.CmdPos, alert.CmdHolders, alert.CmdLastTrades, alert.CmdActivity, alert.CmdOB, alert.CmdOBP, alert.CmdOBK, alert.CmdChart, alert.CmdChartAll, alert.CmdVolume, alert.CmdRules, alert.CmdPnL,
 		alert.CmdAlert, alert.CmdUnalert, alert.CmdPriceWatch, alert.CmdUnpriceWatch, alert.CmdMute, alert.CmdUnmute:
 		return true
 	default:
@@ -625,7 +628,7 @@ func commandNamesMarket(c alert.Command) bool {
 // are excluded.
 func commandDefaultsMarket(cmd alert.ParsedCommand) bool {
 	switch cmd.Cmd {
-	case alert.CmdPos, alert.CmdHolders, alert.CmdOB, alert.CmdOBP, alert.CmdOBK, alert.CmdChart, alert.CmdChartAll, alert.CmdVolume:
+	case alert.CmdPos, alert.CmdHolders, alert.CmdOB, alert.CmdOBP, alert.CmdOBK, alert.CmdChart, alert.CmdChartAll, alert.CmdVolume, alert.CmdRules:
 		return true
 	case alert.CmdPnL:
 		return cmd.Window == 0 && !cmd.Lifetime
@@ -1128,6 +1131,8 @@ func replyOther(ctx context.Context, tg *telegram.Client, api *polymarket.Client
 		replyChartAll(ctx, tg, api, b, chatID, next)
 	case alert.CmdVolume:
 		replyVolume(ctx, tg, api, b, chatID, next)
+	case alert.CmdRules:
+		replyRules(ctx, tg, api, b, chatID, next)
 	default:
 		replyPos(ctx, tg, api, b, chatID, next)
 	}
@@ -1162,6 +1167,35 @@ func replyVolume(ctx context.Context, tg *telegram.Client, api *polymarket.Clien
 	text := alert.FormatVolumeReport(rep)
 	b.sendTracked(ctx, tg, chatID, alert.CmdVolume, trackRef(cmd, rep.URL, rep.Slug, rep.Title, query), text)
 	log.Printf("volume query=%q market=%q window=%s lifetime=%v usd=%.2f truncated=%v", query, rep.Title, alert.FormatChartWindow(rep.Window), rep.Lifetime, rep.USD, rep.Truncated)
+}
+
+func replyRules(ctx context.Context, tg *telegram.Client, api *polymarket.Client, b *bot, chatID int64, cmd alert.ParsedCommand) {
+	query := strings.TrimSpace(cmd.Market)
+	if query == "" {
+		if err := tg.SendMessage(ctx, chatID, "Usage: /rules <market> — words, slug, or URL."); err != nil {
+			log.Printf("reply: %v", err)
+		}
+		return
+	}
+	rep, err := alert.FetchRulesReport(ctx, api, query, sharps.List())
+	if err != nil {
+		msg := fmt.Sprintf("No active market matching %q.", query)
+		low := strings.ToLower(err.Error())
+		if strings.Contains(low, "resolved") {
+			msg = fmt.Sprintf("%q is resolved, not an active market.", query)
+		} else if !strings.Contains(low, "active market") && !strings.Contains(low, "no active") {
+			msg = fmt.Sprintf("Couldn't load rules: %v", err)
+		}
+		if err := tg.SendMessage(ctx, chatID, msg); err != nil {
+			log.Printf("reply: %v", err)
+		}
+		return
+	}
+	ref := trackRef(cmd, rep.URL, rep.Slug, rep.Title, query)
+	for _, text := range alert.FormatRulesReport(rep) {
+		b.sendTracked(ctx, tg, chatID, alert.CmdRules, ref, text)
+	}
+	log.Printf("rules query=%q market=%q bytes=%d", query, rep.Title, len(rep.Text))
 }
 
 func replyChart(ctx context.Context, tg *telegram.Client, api *polymarket.Client, b *bot, chatID int64, cmd alert.ParsedCommand) {
