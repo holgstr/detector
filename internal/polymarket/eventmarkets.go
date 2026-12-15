@@ -26,6 +26,7 @@ type gammaEventMarket struct {
 	Outcomes       json.RawMessage `json:"outcomes"`
 	OutcomePrices  json.RawMessage `json:"outcomePrices"`
 	GroupItemTitle string          `json:"groupItemTitle"`
+	ClobTokenIDs   json.RawMessage `json:"clobTokenIds"`
 	Volume24hr     float64         `json:"volume24hr"`
 	VolumeNum      float64         `json:"volumeNum"`
 	Volume         any             `json:"volume"`
@@ -135,6 +136,7 @@ func eventMarket(ev gammaEventWithMarkets, g gammaEventMarket) (Market, bool) {
 		Slug:        g.Slug,
 		Question:    g.Question,
 		Outcomes:    outcomes,
+		TokenIDs:    parseFlexStrings(g.ClobTokenIDs),
 		EventSlug:   ev.Slug,
 	}
 	if ev.Slug != "" && g.Slug != "" {

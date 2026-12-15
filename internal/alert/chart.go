@@ -21,6 +21,20 @@ const (
 // ErrNoPriceHistory is a resolved market with no samples in the window.
 var ErrNoPriceHistory = errors.New("no price history")
 
+// ErrChartFloor means every live option on the event is under 2¢.
+var ErrChartFloor = errors.New("no option at 2¢ or higher")
+
+// chartMinPrice is the /chartall floor. Options under 2¢ are left off.
+const chartMinPrice = 0.02
+
+// chartLowPrice is the band drawn again in a lower panel when a tall
+// option would otherwise squash several cheap ones into one stroke.
+const chartLowPrice = 0.10
+
+// chartLowSplit is the other option that has to sit well above that band
+// before the lower panel is worth showing.
+const chartLowSplit = 0.20
+
 // Candle is one OHLC bucket of sampled Yes prices.
 type Candle struct {
 	Start int64
@@ -42,6 +56,15 @@ type ChartReport struct {
 	Candles []Candle
 	Books   []polymarket.OutcomeBook
 	PNG     []byte
+	// Series is set for /chartall when more than one option is drawn.
+	Series []ChartSeries
+}
+
+// ChartSeries is one option's Yes price on a /chartall image.
+type ChartSeries struct {
+	Name   string
+	Points []polymarket.PricePoint
+	Last   float64
 }
 
 type chartAPI interface {

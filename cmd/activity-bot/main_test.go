@@ -36,7 +36,7 @@ func TestStickMarketReusesLastNamed(t *testing.T) {
 	if cmd.Market != "Aliens" || mem.Precise != "Aliens" || mem.Search != "Aliens" {
 		t.Fatalf("named /ob: cmd=%q mem=%+v", cmd.Market, mem)
 	}
-	for _, c := range []alert.Command{alert.CmdOBK, alert.CmdOBP, alert.CmdOB, alert.CmdPos, alert.CmdHolders, alert.CmdChart, alert.CmdVolume} {
+	for _, c := range []alert.Command{alert.CmdOBK, alert.CmdOBP, alert.CmdOB, alert.CmdPos, alert.CmdHolders, alert.CmdChart, alert.CmdChartAll, alert.CmdVolume} {
 		cmd, mem = stickMarket(alert.ParsedCommand{Cmd: c}, mem)
 		if cmd.Market != "Aliens" || mem.Precise != "Aliens" || mem.Search != "Aliens" {
 			t.Fatalf("bare %d: cmd=%q mem=%+v", c, cmd.Market, mem)

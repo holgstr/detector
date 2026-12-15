@@ -13,9 +13,9 @@
 // An exact Polymarket name or wallet works even when that trader is not tracked.
 // /pos <market> lists tracked holdings; words, slugs, and URLs all resolve.
 // /holders <market> lists the top 10 holders on each side (net if a wallet holds both), with acquisition price.
-// /pos, /holders, /ob, /obp, /obk, /chart, and /volume with no market reuse the market the previous command named.
+// /pos, /holders, /ob, /obp, /obk, /chart, /chartall, and /volume with no market reuse the market the previous command named.
 // Replying to a message that names one market (a fill, /pos, /ob, /chart, and the rest) does the same.
-// /other repeats /pos, /holders, /ob, /obp, /obk, /chart, or /volume for the other main outcome
+// /other repeats /pos, /holders, /ob, /obp, /obk, /chart, /chartall, or /volume for the other main outcome
 // (highest Yes price among the rest of the event). Reply to that message, or send /other next.
 // /alert <price> <size> and /pricewatch <YES|NO> <cents> do the same when the market is left off.
 // /port [N] <trader> lists that wallet's open non-sports nets of $100+ (shares, acquisition and current price; any Polymarket name). N keeps the top N by market value.
@@ -35,8 +35,9 @@
 // /obk <market> prints that ladder from Kalshi (an event name shows every outcome).
 // /chart <market> [24h] sends a Yes candle chart (15m–90d; default 24h). Words, slugs, and URLs resolve like /ob.
 // The caption is only the market name. The image includes a small /ob ladder in an open left corner.
+// /chartall <market> [24h] draws every option on that event at 2¢ or more. Options under 10¢ get a lower panel when a much higher option would flatten them, and crowded labels are stacked with a leader back to the line.
 // /volume <market> [24h] is traded volume (default 24h; 12.4k / 3.4m). 24h, 7d, 30d, and 1y use Polymarket's totals; other windows sum fills.
-// With no market, /ob, /obp, /obk, /chart, and /volume reuse the market the previous command named, including a repeat of the same command.
+// With no market, /ob, /obp, /obk, /chart, /chartall, and /volume reuse the market the previous command named, including a repeat of the same command.
 // /alert <market> finds a market then asks for a Yes ask price and min size;
 // it pings once when that size is sitting at that price or lower (take), then every 1h.
 // Each ping shows the market name and the same inside ladder as /ob.
@@ -451,6 +452,9 @@ func handleUpdate(ctx context.Context, tg *telegram.Client, api *polymarket.Clie
 	if cmd.Cmd == alert.CmdChart {
 		replyChart(ctx, tg, api, b, chatID, cmd)
 	}
+	if cmd.Cmd == alert.CmdChartAll {
+		replyChartAll(ctx, tg, api, b, chatID, cmd)
+	}
 	if cmd.Cmd == alert.CmdVolume {
 		replyVolume(ctx, tg, api, b, chatID, cmd)
 	}
@@ -595,7 +599,7 @@ func sameVenue(cmd alert.Command, lastCmd string) bool {
 
 func commandVenue(c alert.Command) string {
 	switch c {
-	case alert.CmdPos, alert.CmdHolders, alert.CmdOB, alert.CmdChart, alert.CmdVolume, alert.CmdPnL, alert.CmdAlert, alert.CmdUnalert, alert.CmdPriceWatch, alert.CmdUnpriceWatch, alert.CmdMute, alert.CmdUnmute:
+	case alert.CmdPos, alert.CmdHolders, alert.CmdOB, alert.CmdChart, alert.CmdChartAll, alert.CmdVolume, alert.CmdPnL, alert.CmdAlert, alert.CmdUnalert, alert.CmdPriceWatch, alert.CmdUnpriceWatch, alert.CmdMute, alert.CmdUnmute:
 		return "poly"
 	case alert.CmdOBP:
 		return "pascal"
@@ -608,7 +612,7 @@ func commandVenue(c alert.Command) string {
 
 func commandNamesMarket(c alert.Command) bool {
 	switch c {
-	case alert.CmdPos, alert.CmdHolders, alert.CmdLastTrades, alert.CmdActivity, alert.CmdOB, alert.CmdOBP, alert.CmdOBK, alert.CmdChart, alert.CmdVolume, alert.CmdPnL,
+	case alert.CmdPos, alert.CmdHolders, alert.CmdLastTrades, alert.CmdActivity, alert.CmdOB, alert.CmdOBP, alert.CmdOBK, alert.CmdChart, alert.CmdChartAll, alert.CmdVolume, alert.CmdPnL,
 		alert.CmdAlert, alert.CmdUnalert, alert.CmdPriceWatch, alert.CmdUnpriceWatch, alert.CmdMute, alert.CmdUnmute:
 		return true
 	default:
@@ -621,7 +625,7 @@ func commandNamesMarket(c alert.Command) bool {
 // are excluded.
 func commandDefaultsMarket(cmd alert.ParsedCommand) bool {
 	switch cmd.Cmd {
-	case alert.CmdPos, alert.CmdHolders, alert.CmdOB, alert.CmdOBP, alert.CmdOBK, alert.CmdChart, alert.CmdVolume:
+	case alert.CmdPos, alert.CmdHolders, alert.CmdOB, alert.CmdOBP, alert.CmdOBK, alert.CmdChart, alert.CmdChartAll, alert.CmdVolume:
 		return true
 	case alert.CmdPnL:
 		return cmd.Window == 0 && !cmd.Lifetime
@@ -1120,6 +1124,8 @@ func replyOther(ctx context.Context, tg *telegram.Client, api *polymarket.Client
 		replyOBK(ctx, tg, kbooks, b, chatID, next)
 	case alert.CmdChart:
 		replyChart(ctx, tg, api, b, chatID, next)
+	case alert.CmdChartAll:
+		replyChartAll(ctx, tg, api, b, chatID, next)
 	case alert.CmdVolume:
 		replyVolume(ctx, tg, api, b, chatID, next)
 	default:
@@ -1190,6 +1196,42 @@ func replyChart(ctx context.Context, tg *telegram.Client, api *polymarket.Client
 	caption := alert.FormatChartCaption(rep)
 	b.sendTrackedPhoto(ctx, tg, chatID, alert.CmdChart, trackRef(cmd, rep.URL, rep.Slug, rep.Title, query), caption, rep.PNG)
 	log.Printf("chart query=%q market=%q window=%s candles=%d", query, rep.Title, alert.FormatChartWindow(rep.Window), len(rep.Candles))
+}
+
+func replyChartAll(ctx context.Context, tg *telegram.Client, api *polymarket.Client, b *bot, chatID int64, cmd alert.ParsedCommand) {
+	query := strings.TrimSpace(cmd.Market)
+	window := cmd.Window
+	if window <= 0 {
+		window = 24 * time.Hour
+	}
+	if query == "" {
+		if err := tg.SendMessage(ctx, chatID, "Usage: /chartall <market> [24h] — every option at 2¢ or more. Window is 15m–90d (6h, 7d, 1w); default 24h."); err != nil {
+			log.Printf("reply: %v", err)
+		}
+		return
+	}
+	rep, err := alert.FetchChartAll(ctx, api, query, window, sharps.List())
+	if err != nil {
+		msg := fmt.Sprintf("No active market matching %q.", query)
+		low := strings.ToLower(err.Error())
+		switch {
+		case errors.Is(err, alert.ErrChartFloor):
+			msg = "Every option on that event is under 2¢."
+		case errors.Is(err, alert.ErrNoPriceHistory):
+			msg = fmt.Sprintf("No price history in the last %s.", alert.FormatChartWindow(alert.ClampChartWindow(window)))
+		case strings.Contains(low, "resolved"):
+			msg = fmt.Sprintf("%q is resolved, not an active market.", query)
+		case !strings.Contains(low, "active market") && !strings.Contains(low, "no active"):
+			msg = fmt.Sprintf("Couldn't load chart: %v", err)
+		}
+		if err := tg.SendMessage(ctx, chatID, msg); err != nil {
+			log.Printf("reply: %v", err)
+		}
+		return
+	}
+	caption := alert.FormatChartCaption(rep)
+	b.sendTrackedPhoto(ctx, tg, chatID, alert.CmdChartAll, trackRef(cmd, rep.URL, rep.Slug, rep.Title, query), caption, rep.PNG)
+	log.Printf("chartall query=%q market=%q window=%s series=%d", query, rep.Title, alert.FormatChartWindow(rep.Window), len(rep.Series))
 }
 
 func replyOB(ctx context.Context, tg *telegram.Client, api *polymarket.Client, b *bot, chatID int64, cmd alert.ParsedCommand) {
