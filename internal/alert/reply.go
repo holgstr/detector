@@ -191,7 +191,7 @@ func pnlBody(lines []string) bool {
 
 func bookOrPosBody(lines []string) bool {
 	for _, ln := range lines {
-		if isLadderLine(ln) || isSideHeader(ln) || isVolumeLine(ln) || strings.HasPrefix(ln, "Yes ≤") || strings.HasPrefix(ln, "Yes <=") || strings.HasPrefix(ln, "Ask alert") {
+		if isLadderLine(ln) || isSideHeader(ln) || isVolumeLine(ln) || isRulesLine(ln) || strings.HasPrefix(ln, "Yes ≤") || strings.HasPrefix(ln, "Yes <=") || strings.HasPrefix(ln, "Ask alert") {
 			return true
 		}
 		if strings.HasPrefix(ln, "No tracked holdings") || strings.HasPrefix(ln, "No holders") || strings.HasPrefix(ln, "No fills") || ln == "No CLOB depth." || ln == "No orders." {
@@ -272,7 +272,7 @@ func isFillLine(line string) bool {
 
 func isMarketTitleLine(s string) bool {
 	s = strings.TrimSpace(s)
-	if s == "" || isFillLine(s) || isActivityLine(s) || isActivityBanner(s) || isPositionLine(s) || isLadderLine(s) || isSideHeader(s) || isVolumeLine(s) || isNote(s) || isStatus(s) {
+	if s == "" || isFillLine(s) || isActivityLine(s) || isActivityBanner(s) || isPositionLine(s) || isLadderLine(s) || isSideHeader(s) || isVolumeLine(s) || isRulesLine(s) || isNote(s) || isStatus(s) {
 		return false
 	}
 	if _, ok := netOrPortTitle(s); ok {
@@ -286,6 +286,11 @@ func isMarketTitleLine(s string) bool {
 
 func isPositionLine(s string) bool {
 	return strings.HasPrefix(strings.TrimSpace(s), "Position:")
+}
+
+func isRulesLine(s string) bool {
+	s = strings.TrimSpace(s)
+	return s == "Rules" || strings.HasPrefix(s, "Rules (cont.)")
 }
 
 func isVolumeLine(s string) bool {

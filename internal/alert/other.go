@@ -25,6 +25,8 @@ func MarketCommandName(c Command) (string, bool) {
 		return "chartall", true
 	case CmdVolume:
 		return "volume", true
+	case CmdRules:
+		return "rules", true
 	default:
 		return "", false
 	}
@@ -49,6 +51,8 @@ func ParseMarketCommand(name string) (Command, bool) {
 		return CmdChart, true
 	case "volume", "vol":
 		return CmdVolume, true
+	case "rules", "rule":
+		return CmdRules, true
 	default:
 		return 0, false
 	}
@@ -57,13 +61,13 @@ func ParseMarketCommand(name string) (Command, bool) {
 // OtherSource decides which command and market /other should switch from.
 // A reply to a message this bot sent uses that message's command. Otherwise
 // a reply that names one market uses that market, and a bare /other uses the
-// last /pos, /holders, /ob, /obp, or /obk.
+// last /pos, /holders, /ob, /obp, /obk, /chart, /volume, or /rules.
 func OtherSource(replyID int64, replyText string, sent []SentMarket, lastCmd, lastMarket string) (Command, string, string) {
 	if row, ok := sentByID(sent, replyID); ok {
 		cmd, cmdOK := ParseMarketCommand(row.Cmd)
 		market := strings.TrimSpace(row.Market)
 		if !cmdOK || market == "" {
-			return 0, "", "That message isn't a /pos, /holders, /ob, /chart, or /volume."
+			return 0, "", "That message isn't a /pos, /holders, /ob, /chart, /volume, or /rules."
 		}
 		return cmd, market, ""
 	}
@@ -96,7 +100,7 @@ func lastOther(lastCmd, lastMarket string) (Command, string, string) {
 	cmd, ok := ParseMarketCommand(lastCmd)
 	market := strings.TrimSpace(lastMarket)
 	if !ok || market == "" {
-		return 0, "", "Reply to a /pos, /holders, /ob, /chart, or /volume, or run one of those first."
+		return 0, "", "Reply to a /pos, /holders, /ob, /chart, /volume, or /rules, or run one of those first."
 	}
 	return cmd, market, ""
 }

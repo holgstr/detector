@@ -380,6 +380,17 @@ func TestParseCommand(t *testing.T) {
 	if !strings.Contains(HelpText(100), "/volume <market> [24h]") {
 		t.Fatal("help missing /volume")
 	}
+	got = ParseCommand("/rules Andersson")
+	if got.Cmd != CmdRules || got.Market != "Andersson" {
+		t.Fatalf("rules %+v", got)
+	}
+	got = ParseCommand("/rule")
+	if got.Cmd != CmdRules || got.Market != "" {
+		t.Fatalf("rules empty %+v", got)
+	}
+	if !strings.Contains(HelpText(100), "/rules <market>") {
+		t.Fatal("help missing /rules")
+	}
 	got = ParseCommand("/chart 1m")
 	if got.Cmd != CmdChart || got.Window != 15*time.Minute {
 		t.Fatalf("chart min clamp %+v", got)
