@@ -149,8 +149,8 @@ func posOutcomeRank(outcome string) int {
 
 // resolvePosMarket picks a market for /pos, /ob, /alert, and /lasttrades.
 // Explicit slugs, URLs, and condition ids resolve directly. Free-text queries
-// that hit several equal-rank names prefer the market with the largest tracked
-// (TradeWallet) net, then volume / liquidity interest.
+// land on the main event (not a side prop), then the outcome with the largest
+// tracked net, then volume / liquidity.
 func resolvePosMarket(ctx context.Context, api interface {
 	posMarketAPI
 	positionLookup
@@ -162,7 +162,7 @@ func resolvePosMarket(ctx context.Context, api interface {
 	if err != nil {
 		return polymarket.SearchMarket{}, err
 	}
-	candidates := polymarket.TopRankMatches(query, hits)
+	candidates := polymarket.CandidateMarkets(query, hits)
 	if len(candidates) == 0 {
 		return polymarket.SearchMarket{}, fmt.Errorf("no active market matching %q", query)
 	}
@@ -397,7 +397,7 @@ func loadPosMarketAndPositions(ctx context.Context, api interface {
 	if err != nil {
 		return polymarket.SearchMarket{}, nil, 0, err
 	}
-	candidates := polymarket.TopRankMatches(query, hits)
+	candidates := polymarket.CandidateMarkets(query, hits)
 	if len(candidates) == 0 {
 		return polymarket.SearchMarket{}, nil, 0, fmt.Errorf("no active market matching %q", query)
 	}

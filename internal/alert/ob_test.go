@@ -109,6 +109,51 @@ func TestFetchOBReportPrefersTrackedExposure(t *testing.T) {
 	}
 }
 
+func TestFetchOBReportPrefersMainEventThenTracked(t *testing.T) {
+	lisnard := polymarket.SearchMarket{
+		Market:         polymarket.Market{ConditionID: "0xlisnard", Question: "Will David Lisnard win the 2027 French presidential election?", EventSlug: "next-french-presidential-election"},
+		GroupItemTitle: "David Lisnard",
+		EventTitle:     "Next French Presidential Election",
+		Volume24hr:     356440,
+		Volume:         12e6,
+		Active:         true,
+	}
+	lepen := polymarket.SearchMarket{
+		Market:         polymarket.Market{ConditionID: "0xlepen", Question: "Will Marine Le Pen win the 2027 French presidential election?", EventSlug: "next-french-presidential-election"},
+		GroupItemTitle: "Marine Le Pen",
+		EventTitle:     "Next French Presidential Election",
+		Volume24hr:     128444,
+		Volume:         8e6,
+		Active:         true,
+	}
+	turnout := polymarket.SearchMarket{
+		Market:     polymarket.Market{ConditionID: "0xturn", Question: "Will voter turnout in the first round of the 2027 France presidential election be 78% or more?", EventSlug: "turnout"},
+		EventTitle: "2027 French Presidential Election: 1st round turnout?",
+		Volume24hr: 9e9,
+		Active:     true,
+	}
+	api := fakeOBAPI{
+		fakePosAPI: fakePosAPI{
+			candidates: []polymarket.SearchMarket{turnout, lisnard, lepen},
+			allPositions: map[string][]polymarket.Position{
+				"0xaaa": {{ConditionID: "0xturn", Outcome: "Yes", Size: 9000}},
+				"0xbbb": {{ConditionID: "0xlepen", Outcome: "Yes", Size: 400}},
+			},
+		},
+		books: []polymarket.OutcomeBook{
+			{Outcome: "Yes", Tick: 0.01, Bids: []polymarket.BookLevel{{Price: 0.4, Size: 1}}},
+		},
+	}
+	wallets := []sharps.Wallet{{Address: "0xaaa", Name: "Alice"}, {Address: "0xbbb", Name: "Bob"}}
+	rep, err := FetchOBReport(context.Background(), api, "president france", wallets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Title != lepen.Market.Question {
+		t.Fatalf("want Le Pen on the main event, got %q", rep.Title)
+	}
+}
+
 func TestFetchOBReportFallsBackToVolume(t *testing.T) {
 	highVol := polymarket.SearchMarket{Market: polymarket.Market{ConditionID: "0xhighvol", Question: "Will Flavio win Serie A?"}, Volume24hr: 500000, Volume: 2e6, Active: true}
 	thin := polymarket.SearchMarket{Market: polymarket.Market{ConditionID: "0xthin", Question: "Will Flavio win a local race?"}, Volume24hr: 10, Volume: 20, Active: true}
