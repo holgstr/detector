@@ -30,7 +30,7 @@
 // Replying to a message that names one market shows that market's tape instead.
 // /kelly <price> <fv> prints full, half, 1/3, and 1/4 Kelly % of bankroll.
 // /ob <market> prints the 4 closest Yes CLOB ticks on each side with size
-// (keyword queries pick large tracked exposure, else the most traded live market).
+// (keyword queries pick the main event, then large tracked exposure, else the most traded live market).
 // /obp <market> prints the same ladder from Pascal (an event name shows every outcome).
 // /obk <market> prints that ladder from Kalshi (an event name shows every outcome).
 // /chart <market> [24h] sends a Yes candle chart (15m–90d; default 24h). Words, slugs, and URLs resolve like /ob.

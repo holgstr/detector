@@ -49,6 +49,24 @@ func TestPartyHintAndPenalty(t *testing.T) {
 	if !ContainsAll("joe lombardo republican", []string{"republicans"}) {
 		t.Fatal("party stem")
 	}
+	if !ContainsAll("next french presidential election", []string{"president", "france"}) {
+		t.Fatal("place and office stem")
+	}
+	if EventPenalty("Next French Presidential Election", "president france") != 0 {
+		t.Fatal("main french election should be a direct hit")
+	}
+	if EventPenalty("2027 French Presidential Election: 1st round turnout?", "president france") <= 0 {
+		t.Fatal("turnout is a side market")
+	}
+	if got := TitleQuery("president france"); got != "presidential french" {
+		t.Fatalf("title query %q", got)
+	}
+	if TitleQuery("french presidential") != "" {
+		t.Fatal("already a title")
+	}
+	if got := TitleQuery("president of france"); got != "presidential french" {
+		t.Fatalf("boilerplate %q", got)
+	}
 }
 
 func stringsJoin(toks []string) string {

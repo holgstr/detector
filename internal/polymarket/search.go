@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/holgstr/detector/internal/venuequery"
 )
 
 const (
@@ -63,7 +66,9 @@ type publicSearchMarket struct {
 }
 
 // SearchMarkets runs Gamma /public-search and flattens nested event markets.
-// When that misses a name, it searches by outcome/option title (the candidate
+// A noun query is also searched in title form ("president france" →
+// "presidential french") so the main event is in the hit list. When that
+// still misses a name, it searches by outcome/option title (the candidate
 // you can buy, such as "Jared Moskowitz (D)" on FL-25 House Election Winner).
 func (c *Client) SearchMarkets(ctx context.Context, query string) ([]SearchMarket, error) {
 	query = strings.TrimSpace(query)
@@ -73,6 +78,12 @@ func (c *Client) SearchMarkets(ctx context.Context, query string) ([]SearchMarke
 	hits, err := c.searchLiveMarkets(ctx, query)
 	if err != nil {
 		return nil, err
+	}
+	if alt := venuequery.TitleQuery(query); alt != "" {
+		more, altErr := c.searchLiveMarkets(ctx, alt)
+		if altErr == nil && len(more) > 0 {
+			hits = mergeSearchMarkets(hits, more)
+		}
 	}
 	if anyTextMatch(query, hits) || !nameLikeQuery(searchTokens(query)) {
 		return hits, nil
@@ -136,7 +147,7 @@ type outcomeSearchMarket struct {
 // searchMarketsByOption asks site search for live markets whose outcome or
 // option title matches the query, then loads each slug from Gamma.
 func (c *Client) searchMarketsByOption(ctx context.Context, query string) ([]SearchMarket, error) {
-	toks := searchTokens(query)
+	toks := queryTokens(query)
 	if len(toks) == 0 {
 		return nil, nil
 	}
@@ -357,19 +368,7 @@ func mergeSearchMarkets(base, extra []SearchMarket) []SearchMarket {
 }
 
 func anyTextMatch(query string, hits []SearchMarket) bool {
-	toks := searchTokens(query)
-	if len(toks) == 0 {
-		return false
-	}
-	for _, h := range hits {
-		if !isLiveMarket(h) {
-			continue
-		}
-		if matchRank(h, toks) > 0 {
-			return true
-		}
-	}
-	return false
+	return len(bestRankMatches(query, hits)) > 0
 }
 
 func nameLikeQuery(toks []string) bool {
@@ -383,8 +382,9 @@ func nameLikeQuery(toks []string) bool {
 
 // FindMarket resolves a condition id, URL, slug, or free-text name.
 // Only active, unresolved markets are returned. Word queries use
-// public-search, then outcome/option titles, and pick the live hit
-// with the strongest volume / liquidity interest.
+// public-search (plus a title rewrite such as "president france" →
+// "presidential french"), then outcome/option titles, and pick the main
+// event's highest-interest live market.
 func (c *Client) FindMarket(ctx context.Context, query string) (SearchMarket, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
@@ -443,38 +443,15 @@ func searchMarketFromGamma(g gammaMarket) SearchMarket {
 
 // PickBestMarket chooses an active, unresolved market for a word query.
 // Own titles/slugs outrank event titles (Andersson → Magdalena, not a sibling
-// in the same event). Then MarketInterest (24h volume, lifetime volume, liquidity).
+// in the same event). Place and office stems match (france → French,
+// president → presidential). The closest event title wins over a side prop
+// (turnout, margin, second round), then MarketInterest.
 func PickBestMarket(query string, hits []SearchMarket) (SearchMarket, bool) {
-	toks := searchTokens(query)
-	if len(toks) == 0 || len(hits) == 0 {
+	cands := CandidateMarkets(query, hits)
+	if len(cands) == 0 {
 		return SearchMarket{}, false
 	}
-
-	type scored struct {
-		hit  SearchMarket
-		rank int
-	}
-	var matched []scored
-	for _, h := range hits {
-		if !isLiveMarket(h) || strings.TrimSpace(h.Market.ConditionID) == "" {
-			continue
-		}
-		rank := matchRank(h, toks)
-		if rank == 0 {
-			continue
-		}
-		matched = append(matched, scored{hit: h, rank: rank})
-	}
-	if len(matched) == 0 {
-		return SearchMarket{}, false
-	}
-	sort.SliceStable(matched, func(i, j int) bool {
-		if matched[i].rank != matched[j].rank {
-			return matched[i].rank > matched[j].rank
-		}
-		return preferMarket(matched[i].hit, matched[j].hit)
-	})
-	return matched[0].hit, true
+	return cands[0], true
 }
 
 // MarketInterest is how "real" a colliding live market is: recent volume,
@@ -501,19 +478,49 @@ func preferMarket(a, b SearchMarket) bool {
 }
 
 // TopRankMatches returns live markets sharing the best text-match rank for
-// query, sorted by MarketInterest (same order as PickBestMarket).
+// query, sorted by MarketInterest.
 func TopRankMatches(query string, hits []SearchMarket) []SearchMarket {
-	toks := searchTokens(query)
+	top := bestRankMatches(query, hits)
+	sort.SliceStable(top, func(i, j int) bool {
+		return preferMarket(top[i], top[j])
+	})
+	return top
+}
+
+// CandidateMarkets is the set /ob and /pos choose from: the best text-match
+// rank, limited to events whose titles add the fewest extra words (the main
+// market, not turnout or margin). Ordered by MarketInterest. Callers that
+// know tracked positions pick inside this set.
+func CandidateMarkets(query string, hits []SearchMarket) []SearchMarket {
+	top := bestRankMatches(query, hits)
+	if len(top) == 0 {
+		return nil
+	}
+	bestPen := math.MaxInt
+	for _, h := range top {
+		if p := eventPenalty(h, query); p < bestPen {
+			bestPen = p
+		}
+	}
+	out := make([]SearchMarket, 0, len(top))
+	for _, h := range top {
+		if eventPenalty(h, query) == bestPen {
+			out = append(out, h)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return preferMarket(out[i], out[j])
+	})
+	return out
+}
+
+func bestRankMatches(query string, hits []SearchMarket) []SearchMarket {
+	toks := queryTokens(query)
 	if len(toks) == 0 || len(hits) == 0 {
 		return nil
 	}
-
-	type scored struct {
-		hit  SearchMarket
-		rank int
-	}
-	var matched []scored
 	bestRank := 0
+	var top []SearchMarket
 	for _, h := range hits {
 		if !isLiveMarket(h) || strings.TrimSpace(h.Market.ConditionID) == "" {
 			continue
@@ -524,22 +531,21 @@ func TopRankMatches(query string, hits []SearchMarket) []SearchMarket {
 		}
 		if rank > bestRank {
 			bestRank = rank
+			top = top[:0]
 		}
-		matched = append(matched, scored{hit: h, rank: rank})
-	}
-	if bestRank == 0 {
-		return nil
-	}
-	top := make([]SearchMarket, 0, len(matched))
-	for _, m := range matched {
-		if m.rank == bestRank {
-			top = append(top, m.hit)
+		if rank == bestRank {
+			top = append(top, h)
 		}
 	}
-	sort.SliceStable(top, func(i, j int) bool {
-		return preferMarket(top[i], top[j])
-	})
 	return top
+}
+
+func eventPenalty(h SearchMarket, query string) int {
+	title := strings.TrimSpace(h.EventTitle + " " + strings.ReplaceAll(h.Market.EventSlug, "-", " "))
+	if strings.TrimSpace(title) == "" {
+		return 0
+	}
+	return venuequery.EventPenalty(title, query)
 }
 
 // IsExplicitMarketRef reports whether query is a condition id, market URL, or slug.
@@ -584,6 +590,36 @@ func eventHaystack(h SearchMarket) string {
 	return strings.ToLower(strings.Join(parts, " "))
 }
 
+// queryTokens drops glue words ("of", "the", "will") so "president of france"
+// matches a title that never says "of". If that drops everything, the raw
+// tokens are kept.
+func queryTokens(query string) []string {
+	raw := searchTokens(query)
+	kept := make([]string, 0, len(raw))
+	for _, t := range raw {
+		if glueWord(t) {
+			continue
+		}
+		kept = append(kept, t)
+	}
+	if len(kept) == 0 {
+		return raw
+	}
+	return kept
+}
+
+func glueWord(t string) bool {
+	switch t {
+	case "a", "an", "the", "of", "to", "be", "in", "on", "for", "by", "and", "or",
+		"will", "would", "who", "what", "when", "which",
+		"do", "does", "did", "is", "are", "was", "were",
+		"from", "with", "at", "into", "about":
+		return true
+	default:
+		return false
+	}
+}
+
 func searchTokens(query string) []string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(query)) {
@@ -599,14 +635,28 @@ func searchTokens(query string) []string {
 func haystackHasAll(haystack string, toks []string) bool {
 	words := haystackWords(haystack)
 	for _, t := range toks {
-		if strings.Contains(haystack, t) {
+		if tokenInHaystack(haystack, words, t) {
 			continue
 		}
-		if !closeWordIn(t, words) {
-			return false
-		}
+		return false
 	}
 	return true
+}
+
+func tokenInHaystack(haystack string, words []string, tok string) bool {
+	if strings.Contains(haystack, tok) {
+		return true
+	}
+	canon := venuequery.Fold(tok)
+	if canon != tok && strings.Contains(haystack, canon) {
+		return true
+	}
+	for _, w := range words {
+		if venuequery.Fold(w) == canon {
+			return true
+		}
+	}
+	return closeWordIn(tok, words)
 }
 
 func haystackWords(haystack string) []string {

@@ -411,6 +411,122 @@ func TestPickBestMarketNamedOutcome(t *testing.T) {
 	}
 }
 
+func TestPickBestMarketFrenchPresident(t *testing.T) {
+	hits := []SearchMarket{
+		{
+			Market:     Market{ConditionID: "ecb", Question: "Will François Villeroy de Galhau be the next President of the European Central Bank?", EventSlug: "next-ecb-president"},
+			EventTitle: "Next ECB President?",
+			Volume:     27000,
+			Active:     true,
+		},
+		{
+			Market:     Market{ConditionID: "turnout", Question: "Will voter turnout in the first round of the 2027 France presidential election be 78% or more?", EventSlug: "2027-french-presidential-election-1st-round-turnout"},
+			EventTitle: "2027 French Presidential Election: 1st round turnout?",
+			Volume24hr: 9e9,
+			Volume:     9e9,
+			Liquidity:  9e9,
+			Active:     true,
+		},
+		{
+			Market:         Market{ConditionID: "second", Question: "Will David Lisnard advance to the second round of the next French presidential election?", EventSlug: "next-french-presidential-election-who-will-advance-to-the-2nd-round"},
+			GroupItemTitle: "David Lisnard",
+			EventTitle:     "Next French Presidential Election: who will advance to the 2nd round?",
+			Volume24hr:     50000,
+			Volume:         400000,
+			Active:         true,
+		},
+		{
+			Market:         Market{ConditionID: "lepen", Question: "Will Marine Le Pen win the 2027 French presidential election?", EventSlug: "next-french-presidential-election"},
+			GroupItemTitle: "Marine Le Pen",
+			EventTitle:     "Next French Presidential Election",
+			Volume24hr:     128444,
+			Volume:         8e6,
+			Liquidity:      800000,
+			Active:         true,
+		},
+		{
+			Market:         Market{ConditionID: "lisnard", Question: "Will David Lisnard win the 2027 French presidential election?", EventSlug: "next-french-presidential-election"},
+			GroupItemTitle: "David Lisnard",
+			EventTitle:     "Next French Presidential Election",
+			Volume24hr:     356440,
+			Volume:         12e6,
+			Liquidity:      575000,
+			Active:         true,
+		},
+	}
+	for _, q := range []string{"president france", "france president", "president of france"} {
+		got, ok := PickBestMarket(q, hits)
+		if !ok || got.Market.ConditionID != "lisnard" {
+			t.Fatalf("%s: got %s ok=%v", q, got.Market.ConditionID, ok)
+		}
+	}
+	cands := CandidateMarkets("president france", hits)
+	if len(cands) != 2 || cands[0].Market.ConditionID != "lisnard" || cands[1].Market.ConditionID != "lepen" {
+		t.Fatalf("main event only: %+v", cands)
+	}
+	got, ok := PickBestMarket("Le Pen", hits)
+	if !ok || got.Market.ConditionID != "lepen" {
+		t.Fatalf("named candidate: %s ok=%v", got.Market.ConditionID, ok)
+	}
+}
+
+func TestSearchMarketsRewritesTitle(t *testing.T) {
+	var queries []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("q")
+		queries = append(queries, q)
+		switch q {
+		case "president france":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"events": []map[string]any{{
+					"title":  "Next ECB President?",
+					"slug":   "next-ecb-president",
+					"active": true,
+					"markets": []map[string]any{{
+						"question":    "Will François Villeroy de Galhau be the next President of the European Central Bank?",
+						"conditionId": "0xecb",
+						"slug":        "ecb-villeroy",
+						"active":      true,
+						"volume24hr":  20.0,
+					}},
+				}},
+			})
+		case "presidential french":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"events": []map[string]any{{
+					"title":  "Next French Presidential Election",
+					"slug":   "next-french-presidential-election",
+					"active": true,
+					"markets": []map[string]any{{
+						"question":       "Will David Lisnard win the 2027 French presidential election?",
+						"conditionId":    "0xlisnard",
+						"slug":           "lisnard",
+						"groupItemTitle": "David Lisnard",
+						"active":         true,
+						"volumeNum":      1.2e7,
+						"volume24hr":     356440.0,
+						"liquidityNum":   575000.0,
+					}},
+				}},
+			})
+		default:
+			t.Errorf("unexpected q=%s", q)
+			http.Error(w, "no", http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	c := NewClient()
+	c.HTTP = ts.Client()
+	c.HTTP.Transport = rewriteHost(ts.URL)
+	best, err := c.FindMarket(context.Background(), "president france")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if best.Market.ConditionID != "0xlisnard" {
+		t.Fatalf("got %s %q queries=%v", best.Market.ConditionID, best.EventTitle, queries)
+	}
+}
+
 func TestLooksLikeSlug(t *testing.T) {
 	if looksLikeSlug("Andersson") {
 		t.Fatal("name is not a slug")

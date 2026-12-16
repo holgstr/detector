@@ -127,7 +127,8 @@ func PartyHint(symbol string) string {
 
 // EventPenalty counts content words in an event title the query did not ask
 // for. "Nevada Governor winner?" is 0 for "nevada governor"; "Nevada Governor
-// margin of victory" is 2. Generic words (winner, the, of) are ignored.
+// margin of victory" is 2. Generic words (winner, next, the, of) are ignored,
+// and a place or office stem counts as asked (france covers french).
 func EventPenalty(eventTitle, query string) int {
 	asked := make(map[string]struct{})
 	for _, t := range MatchTokens(query) {
@@ -139,7 +140,7 @@ func EventPenalty(eventTitle, query string) int {
 	seen := make(map[string]struct{})
 	n := 0
 	for _, w := range Tokens(eventTitle) {
-		if stopword(w) || isYear(w) || w == "winner" || w == "winners" {
+		if stopword(w) || isYear(w) || genericTitleWord(w) {
 			continue
 		}
 		fw := fold(w)
@@ -156,6 +157,39 @@ func EventPenalty(eventTitle, query string) int {
 		n++
 	}
 	return n
+}
+
+// TitleQuery rewrites a noun query into the words Polymarket uses in event
+// titles. "president france" becomes "presidential french". Empty when the
+// query is already in that form.
+func TitleQuery(query string) string {
+	toks := Tokens(query)
+	out := make([]string, 0, len(toks))
+	changed := false
+	for _, t := range toks {
+		if stopword(t) {
+			continue
+		}
+		form := titleForm(t)
+		if form != t {
+			changed = true
+		}
+		out = append(out, form)
+	}
+	if !changed || len(out) == 0 {
+		return ""
+	}
+	rewritten := strings.Join(out, " ")
+	if strings.EqualFold(rewritten, strings.TrimSpace(query)) {
+		return ""
+	}
+	return rewritten
+}
+
+// Fold canonicalizes a party, place, or office token so "french" and "france"
+// compare equal. Unknown tokens are returned unchanged.
+func Fold(tok string) string {
+	return fold(tok)
 }
 
 func withoutParty(toks []string) []string {
@@ -177,8 +211,16 @@ func tokenIn(hay, tok string) bool {
 	if strings.Contains(hay, tok) {
 		return true
 	}
-	f := fold(tok)
-	return f != tok && strings.Contains(hay, f)
+	canon := fold(tok)
+	if canon != tok && strings.Contains(hay, canon) {
+		return true
+	}
+	for _, w := range Tokens(hay) {
+		if fold(w) == canon {
+			return true
+		}
+	}
+	return false
 }
 
 func fold(tok string) string {
@@ -187,10 +229,145 @@ func fold(tok string) string {
 		return "republican"
 	case "dem", "dems", "democrat", "democrats", "democratic":
 		return "democrat"
-	case "governors", "governorship":
+	case "governor", "governors", "governorship", "gubernatorial":
 		return "governor"
+	case "president", "presidential", "presidency":
+		return "president"
+	case "senate", "senator", "senators", "senatorial":
+		return "senate"
+	case "mayor", "mayoral":
+		return "mayor"
+	case "france", "french":
+		return "france"
+	case "germany", "german":
+		return "germany"
+	case "italy", "italian":
+		return "italy"
+	case "spain", "spanish":
+		return "spain"
+	case "sweden", "swedish":
+		return "sweden"
+	case "norway", "norwegian":
+		return "norway"
+	case "poland", "polish":
+		return "poland"
+	case "turkey", "turkish":
+		return "turkey"
+	case "greece", "greek":
+		return "greece"
+	case "ireland", "irish":
+		return "ireland"
+	case "scotland", "scottish":
+		return "scotland"
+	case "portugal", "portuguese":
+		return "portugal"
+	case "netherlands", "holland", "dutch":
+		return "netherlands"
+	case "brazil", "brazilian":
+		return "brazil"
+	case "mexico", "mexican":
+		return "mexico"
+	case "canada", "canadian":
+		return "canada"
+	case "australia", "australian":
+		return "australia"
+	case "japan", "japanese":
+		return "japan"
+	case "china", "chinese":
+		return "china"
+	case "russia", "russian":
+		return "russia"
+	case "ukraine", "ukrainian":
+		return "ukraine"
+	case "israel", "israeli":
+		return "israel"
+	case "india", "indian":
+		return "india"
+	case "korea", "korean":
+		return "korea"
+	case "argentina", "argentine", "argentinian":
+		return "argentina"
+	case "britain", "british", "uk":
+		return "britain"
 	default:
 		return tok
+	}
+}
+
+// titleForm is the spelling Polymarket puts in an event title.
+func titleForm(tok string) string {
+	switch tok {
+	case "france":
+		return "french"
+	case "germany":
+		return "german"
+	case "italy":
+		return "italian"
+	case "spain":
+		return "spanish"
+	case "sweden":
+		return "swedish"
+	case "norway":
+		return "norwegian"
+	case "poland":
+		return "polish"
+	case "turkey":
+		return "turkish"
+	case "greece":
+		return "greek"
+	case "ireland":
+		return "irish"
+	case "scotland":
+		return "scottish"
+	case "portugal":
+		return "portuguese"
+	case "netherlands", "holland":
+		return "dutch"
+	case "brazil":
+		return "brazilian"
+	case "mexico":
+		return "mexican"
+	case "canada":
+		return "canadian"
+	case "australia":
+		return "australian"
+	case "japan":
+		return "japanese"
+	case "china":
+		return "chinese"
+	case "russia":
+		return "russian"
+	case "ukraine":
+		return "ukrainian"
+	case "israel":
+		return "israeli"
+	case "india":
+		return "indian"
+	case "korea":
+		return "korean"
+	case "argentina", "argentine":
+		return "argentinian"
+	case "britain", "uk":
+		return "british"
+	case "president", "presidency":
+		return "presidential"
+	case "gubernatorial":
+		return "governor"
+	case "senatorial", "senator", "senators":
+		return "senate"
+	case "mayoral":
+		return "mayor"
+	default:
+		return tok
+	}
+}
+
+func genericTitleWord(w string) bool {
+	switch w {
+	case "winner", "winners", "next", "upcoming":
+		return true
+	default:
+		return false
 	}
 }
 
