@@ -11,9 +11,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const dataBase = "https://data.pascal.trade"
+
+// MaxTextSearchRunes is the longest query Pascal's text search accepts.
+// A longer body comes back as "query too long: max=32".
+const MaxTextSearchRunes = 32
 
 // Client talks to Pascal's public read API.
 type Client struct {
@@ -107,8 +112,29 @@ func (f *flexNum) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// ClipQuery shortens q to MaxTextSearchRunes, on a word boundary when one fits.
+func ClipQuery(q string) string {
+	q = strings.TrimSpace(q)
+	if utf8.RuneCountInString(q) <= MaxTextSearchRunes {
+		return q
+	}
+	r := []rune(q)
+	cut := MaxTextSearchRunes
+	for cut > 0 && r[cut-1] != ' ' {
+		cut--
+	}
+	if cut < 8 {
+		cut = MaxTextSearchRunes
+	}
+	return strings.TrimSpace(string(r[:cut]))
+}
+
 // TextSearch returns live markets whose symbol, event, name, or tag contains query.
 func (c *Client) TextSearch(ctx context.Context, query string) ([]Market, error) {
+	query = ClipQuery(query)
+	if query == "" {
+		return nil, fmt.Errorf("empty query")
+	}
 	body := map[string]any{
 		"query":    query,
 		"status":   "live",

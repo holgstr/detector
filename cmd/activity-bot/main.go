@@ -1322,12 +1322,12 @@ func replyOBP(ctx context.Context, tg *telegram.Client, api *pascal.Client, b *b
 		}
 		return
 	}
-	text := alert.FormatPascalOB(rep)
-	if err != nil {
-		text += fmt.Sprintf("\n(partial fetch: %v)", err)
+	chunks := bookChunks(alert.FormatPascalOBMessages(rep), err)
+	ref := trackRef(cmd, "", "", rep.Title, query)
+	for _, text := range chunks {
+		b.sendTracked(ctx, tg, chatID, alert.CmdOBP, ref, text)
 	}
-	b.sendTracked(ctx, tg, chatID, alert.CmdOBP, trackRef(cmd, "", "", rep.Title, query), text)
-	log.Printf("obp query=%q market=%q outcomes=%d", query, rep.Title, len(rep.Books))
+	log.Printf("obp query=%q market=%q outcomes=%d parts=%d", query, rep.Title, len(rep.Books), len(chunks))
 }
 
 func replyOBK(ctx context.Context, tg *telegram.Client, api *kalshi.Client, b *bot, chatID int64, cmd alert.ParsedCommand) {
@@ -1354,12 +1354,27 @@ func replyOBK(ctx context.Context, tg *telegram.Client, api *kalshi.Client, b *b
 		}
 		return
 	}
-	text := alert.FormatKalshiOB(rep)
-	if err != nil {
-		text += fmt.Sprintf("\n(partial fetch: %v)", err)
+	chunks := bookChunks(alert.FormatPascalOBMessages(rep), err)
+	ref := trackRef(cmd, "", "", rep.Title, query)
+	for _, text := range chunks {
+		b.sendTracked(ctx, tg, chatID, alert.CmdOBK, ref, text)
 	}
-	b.sendTracked(ctx, tg, chatID, alert.CmdOBK, trackRef(cmd, "", "", rep.Title, query), text)
-	log.Printf("obk query=%q market=%q outcomes=%d", query, rep.Title, len(rep.Books))
+	log.Printf("obk query=%q market=%q outcomes=%d parts=%d", query, rep.Title, len(rep.Books), len(chunks))
+}
+
+// bookChunks keeps a partial book fetch visible without pushing a message
+// past Telegram's 4096-character limit.
+func bookChunks(chunks []string, err error) []string {
+	if err == nil || len(chunks) == 0 {
+		return chunks
+	}
+	note := fmt.Sprintf("\n(partial fetch: %v)", err)
+	last := chunks[len(chunks)-1]
+	if len(last)+len(note) <= 4096 {
+		chunks[len(chunks)-1] = last + note
+		return chunks
+	}
+	return append(chunks, strings.TrimPrefix(note, "\n"))
 }
 
 func runPriceAlerts(ctx context.Context, api *polymarket.Client, tg *telegram.Client, b *bot, dryRun bool) error {

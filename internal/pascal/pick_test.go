@@ -2,11 +2,13 @@ package pascal
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestPickMarketsEventExpands(t *testing.T) {
@@ -89,6 +91,45 @@ func TestPickMarketsExactSymbol(t *testing.T) {
 	}
 	if got.ExpandEvent || len(got.Markets) != 1 || got.Markets[0].Name != "Democrats" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestClipQuery(t *testing.T) {
+	got := ClipQuery("Will the Republicans win the Nevada governor race")
+	if got != "Will the Republicans win the" || utf8.RuneCountInString(got) > MaxTextSearchRunes {
+		t.Fatalf("%q", got)
+	}
+	word := strings.Repeat("a", 40)
+	if ClipQuery(word) != strings.Repeat("a", MaxTextSearchRunes) {
+		t.Fatalf("%q", ClipQuery(word))
+	}
+	if ClipQuery("florida governor") != "florida governor" {
+		t.Fatal(ClipQuery("florida governor"))
+	}
+}
+
+func TestTextSearchClipsQuery(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Query string `json:"query"`
+		}
+		b, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(b, &body); err != nil {
+			t.Errorf("body: %v", err)
+		}
+		got = body.Query
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":[]}`))
+	}))
+	defer srv.Close()
+	c := NewClient()
+	c.Base = srv.URL
+	if _, err := c.TextSearch(context.Background(), strings.Repeat("a", 40)); err != nil {
+		t.Fatal(err)
+	}
+	if got != strings.Repeat("a", MaxTextSearchRunes) {
+		t.Fatalf("sent %q", got)
 	}
 }
 
