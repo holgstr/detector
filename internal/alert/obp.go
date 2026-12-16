@@ -111,9 +111,14 @@ func resolvePascalMarkets(ctx context.Context, api pascalBookAPI, query string) 
 
 // searchPascal asks Pascal for the subject ("nevada governor"), not the full
 // Polymarket question. Pascal misses the event when leftover words are not
-// in the event title. The original wording is only a fallback.
+// in the event title. The original wording is a fallback only when it still
+// fits in Pascal's 32-character search limit. Clipping a question cuts off
+// the subject, and sending it whole is rejected ("query too long").
 func searchPascal(ctx context.Context, api pascalBookAPI, query string) ([]pascal.Market, error) {
-	primary := clipSearch(venuequery.SearchQuery(query))
+	primary := pascal.ClipQuery(venuequery.SearchQuery(query))
+	if primary == "" {
+		primary = pascal.ClipQuery(query)
+	}
 	hits, err := api.TextSearch(ctx, primary)
 	if err != nil {
 		return nil, err
@@ -121,13 +126,13 @@ func searchPascal(ctx context.Context, api pascalBookAPI, query string) ([]pasca
 	if _, perr := pascal.PickMarkets(query, hits); perr == nil {
 		return hits, nil
 	}
-	full := clipSearch(query)
-	if full == primary {
+	full := strings.TrimSpace(query)
+	if full == primary || utf8.RuneCountInString(full) > pascal.MaxTextSearchRunes {
 		return hits, nil
 	}
 	more, err := api.TextSearch(ctx, full)
 	if err != nil {
-		return nil, err
+		return hits, nil
 	}
 	if _, perr := pascal.PickMarkets(query, more); perr == nil {
 		return more, nil
@@ -208,23 +213,66 @@ func looksLikePascalSymbol(s string) bool {
 // FormatPascalOB is the Telegram body for /obp.
 // Every outcome in the event is shown. A lone Yes book omits the side name.
 func FormatPascalOB(r OBReport) string {
-	title := strings.TrimSpace(r.Title)
+	title, sections := pascalOBParts(r)
+	var b strings.Builder
+	b.WriteString(title)
+	for _, section := range sections {
+		b.WriteString(section)
+	}
+	return b.String()
+}
+
+// FormatPascalOBMessages is FormatPascalOB split under Telegram's message cap.
+// Each part starts with the event title. Later parts are marked "(cont.)".
+func FormatPascalOBMessages(r OBReport) []string {
+	title, sections := pascalOBParts(r)
+	if len(sections) == 0 {
+		if title == "" {
+			return nil
+		}
+		return []string{title}
+	}
+	var chunks []string
+	var b strings.Builder
+	start := func(cont bool) {
+		b.Reset()
+		b.WriteString(title)
+		if cont {
+			b.WriteString(" (cont.)")
+		}
+	}
+	start(false)
+	for _, section := range sections {
+		if b.Len() > len(title) && b.Len()+len(section) > telegramChunk {
+			chunks = append(chunks, b.String())
+			start(true)
+		}
+		b.WriteString(section)
+	}
+	if b.Len() > 0 {
+		chunks = append(chunks, b.String())
+	}
+	return chunks
+}
+
+func pascalOBParts(r OBReport) (title string, sections []string) {
+	title = strings.TrimSpace(r.Title)
 	if title == "" {
 		title = strings.TrimSpace(r.Query)
 	}
-	var b strings.Builder
-	b.WriteString(title)
 	if len(r.Books) == 0 {
-		b.WriteString("\n\nNo orders.")
-		return b.String()
+		return title, []string{"\n\nNo orders."}
 	}
 	nameOutcomes := !(len(r.Books) == 1 && isYesOutcome(r.Books[0].Outcome))
+	sections = make([]string, 0, len(r.Books))
 	for _, book := range r.Books {
+		var b strings.Builder
 		if nameOutcomes {
 			b.WriteByte('\n')
 			b.WriteString(strings.ToUpper(strings.TrimSpace(book.Outcome)))
 		}
 		b.WriteString(formatBookLadder(book))
+		sections = append(sections, b.String())
 	}
-	return b.String()
+	return title, sections
 }
