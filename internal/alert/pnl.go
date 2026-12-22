@@ -382,7 +382,7 @@ func FormatMarketPnL(r MarketPnL) string {
 }
 
 // TraderFromReply reads the single trader a replied-to message is about.
-// Fills, /cash, /port, and a one-trader /net qualify. A message about several
+// Fills, /cash, /netvalue, /port, and a one-trader /net qualify. A message about several
 // traders does not.
 func TraderFromReply(text string) (string, bool) {
 	text = strings.TrimSpace(text)
@@ -399,6 +399,9 @@ func TraderFromReply(text string) (string, bool) {
 		return name, true
 	}
 	if name, ok := traderFromCash(text); ok {
+		return name, true
+	}
+	if name, ok := traderFromNetValue(text); ok {
 		return name, true
 	}
 	return traderFromBook(text)
@@ -505,6 +508,25 @@ func traderFromCash(text string) (string, bool) {
 		content = append(content, ln)
 	}
 	if len(content) < 2 || !strings.HasPrefix(content[1], "Cash ") {
+		return "", false
+	}
+	name := content[0]
+	if name == "" || isStatus(name) || strings.HasPrefix(name, "/") {
+		return "", false
+	}
+	return name, true
+}
+
+func traderFromNetValue(text string) (string, bool) {
+	var content []string
+	for _, ln := range strings.Split(text, "\n") {
+		ln = strings.TrimSpace(ln)
+		if ln == "" || isNote(ln) {
+			continue
+		}
+		content = append(content, ln)
+	}
+	if len(content) < 4 || !strings.HasPrefix(content[1], "Market ") || !strings.HasPrefix(content[2], "Cash ") || !strings.HasPrefix(content[3], "Net ") {
 		return "", false
 	}
 	name := content[0]

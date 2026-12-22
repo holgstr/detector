@@ -98,6 +98,10 @@ func TestTraderFromReply(t *testing.T) {
 	if !ok || name != "Flipadelphia" {
 		t.Fatalf("cash %q ok=%v", name, ok)
 	}
+	name, ok = TraderFromReply(FormatNetValue("Flipadelphia", 100, 12))
+	if !ok || name != "Flipadelphia" {
+		t.Fatalf("netvalue %q ok=%v", name, ok)
+	}
 	name, ok = TraderFromReply(FormatAccountPnL(AccountPnL{Name: "Flip", Window: 12 * time.Hour, PnL: 1}))
 	if !ok || name != "Flip" {
 		t.Fatalf("account %q ok=%v", name, ok)

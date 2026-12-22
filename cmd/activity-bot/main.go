@@ -21,10 +21,11 @@
 // /port [N] <trader> lists that wallet's open non-sports nets of $100+ (shares, acquisition and current price; any Polymarket name). N keeps the top N by market value.
 // /fullport [N] nets every tracked wallet into that same book (default top 20). (n) after the market name is how many wallets are net that side.
 // /cash <trader> shows the pUSD sitting on that Polymarket profile (any name or wallet).
+// /netvalue <trader> is that profile's current market value plus pUSD cash.
 // /pnl <trader> <window> is that account's marked PnL (12h, 1d, 1w, all).
 // /pnl <trader> <market> is total profit since the position opened, netted across every option on the event.
 // A reply that names one market, or the previous market command, supplies the market.
-// A reply to a fill, /cash, /port, or a one-trader /net supplies the trader.
+// A reply to a fill, /cash, /netvalue, /port, or a one-trader /net supplies the trader.
 // /lasttrades [trader] [market] [Nh] lists recent fills (default 24h; names need not be tracked; omit trader = all tracked).
 // /activity [window] is the public polymarket.com/activity tape (who bought or sold, price, dollars), at or above /minsize. A window (1h, 6h, 1d) keeps that slice; a long one shows the largest fills. Sports are included.
 // Replying to a message that names one market shows that market's tape instead.
@@ -430,6 +431,9 @@ func handleUpdate(ctx context.Context, tg *telegram.Client, api *polymarket.Clie
 	}
 	if cmd.Cmd == alert.CmdCash {
 		replyCash(ctx, tg, api, chatID, cmd)
+	}
+	if cmd.Cmd == alert.CmdNetValue {
+		replyNetValue(ctx, tg, api, chatID, cmd)
 	}
 	if cmd.Cmd == alert.CmdPnL {
 		replyPnL(ctx, tg, api, b, chatID, cmd)
@@ -998,6 +1002,46 @@ func replyCash(ctx context.Context, tg *telegram.Client, api *polymarket.Client,
 		log.Printf("reply: %v", err)
 	}
 	log.Printf("cash trader=%s usd=%.2f", w.Name, usd)
+}
+
+func replyNetValue(ctx context.Context, tg *telegram.Client, api *polymarket.Client, chatID int64, cmd alert.ParsedCommand) {
+	w, errMsg := alert.ResolveNetValueWallet(ctx, api, cmd.Trader)
+	if errMsg != "" {
+		if err := tg.SendMessage(ctx, chatID, errMsg); err != nil {
+			log.Printf("reply: %v", err)
+		}
+		return
+	}
+
+	var market, cash float64
+	var marketErr, cashErr error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		market, marketErr = api.FetchValue(ctx, w.Address)
+	}()
+	go func() {
+		defer wg.Done()
+		cash, cashErr = api.FetchCash(ctx, w.Address)
+	}()
+	wg.Wait()
+	if marketErr != nil {
+		if sendErr := tg.SendMessage(ctx, chatID, fmt.Sprintf("Couldn't load market value: %v", marketErr)); sendErr != nil {
+			log.Printf("reply: %v", sendErr)
+		}
+		return
+	}
+	if cashErr != nil {
+		if sendErr := tg.SendMessage(ctx, chatID, fmt.Sprintf("Couldn't load cash: %v", cashErr)); sendErr != nil {
+			log.Printf("reply: %v", sendErr)
+		}
+		return
+	}
+	if err := tg.SendMessage(ctx, chatID, alert.FormatNetValue(w.Name, market, cash)); err != nil {
+		log.Printf("reply: %v", err)
+	}
+	log.Printf("netvalue trader=%s market=%.2f cash=%.2f net=%.2f", w.Name, market, cash, market+cash)
 }
 
 func replyActivity(ctx context.Context, tg *telegram.Client, api *polymarket.Client, chatID int64, cmd alert.ParsedCommand, minUSD float64) {
