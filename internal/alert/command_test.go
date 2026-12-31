@@ -144,6 +144,19 @@ func TestParseCommand(t *testing.T) {
 		t.Fatalf("cash empty %+v", got)
 	}
 
+	got = ParseCommand("/netvalue Flip")
+	if got.Cmd != CmdNetValue || got.Trader != "Flip" {
+		t.Fatalf("netvalue %+v", got)
+	}
+	got = ParseCommand("/net-value@detectx_bot Flipadelphia extra")
+	if got.Cmd != CmdNetValue || got.Trader != "Flipadelphia extra" {
+		t.Fatalf("netvalue mention %+v", got)
+	}
+	got = ParseCommand("/netvalue")
+	if got.Cmd != CmdNetValue || got.Trader != "" {
+		t.Fatalf("netvalue empty %+v", got)
+	}
+
 	if ParseCommand("/update").Cmd != CmdUpdate {
 		t.Fatal("update")
 	}
